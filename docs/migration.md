@@ -1,0 +1,52 @@
+# Migration from pi-model-tiers
+
+## Existing clones
+
+The repository was renamed **in place** to `deehukong/pi-setup`. Its private visibility and `main` history are unchanged. No Pi installation needs to change for this rename. Existing clones do not need to be cloned again.
+
+From an existing clone, inspect `git remote -v` and `git status --short --branch`. Only if `origin` points to the original repository, update it using the same transport:
+
+```sh
+# HTTPS
+git remote set-url origin https://github.com/deehukong/pi-setup.git
+# Or, for SSH instead of HTTPS:
+# git remote set-url origin git@github.com:deehukong/pi-setup.git
+git fetch origin --tags
+git rev-parse 'pre-pi-setup^{commit}'
+git merge-base --is-ancestor pre-pi-setup origin/main
+```
+
+The tag should resolve to `ee255a6bd1ae48a0861cbf350d2f9e1d2e868515`. The ancestry check should exit 0. If you have local changes, preserve them and reconcile before updating. With a clean `main`, run `git pull --ff-only` and `npm test`. The directory name is optional; check existing local package references and scripts before moving a checkout.
+
+The tier commands and configuration format remain intact. See the [README](../README.md) for usage. The original implementation can be inspected with `git show pre-pi-setup:tiers.mjs` without resetting any branch. Do not restore an old checkout over a live configuration.
+
+## Future machine migration — not performed at M0
+
+1. **Inventory without export.** Identify configured versions, installation method, canonical paths, declared resources and their effective names. Compare only the intended files/fields. Do not collect credentials, session contents, histories, unrelated project data or backups.
+2. **Plan without side effects.** Classify matches, unmanaged differences, local customizations, missing resources and possible duplicate packages. Report unknowns separately. Present conflicts and installation actions before writing.
+3. **Review imports.** Retain the repository's tier file, CLI and Planner. Review the two personal prompt templates individually. Remove project-specific paths, domain assumptions and private references; retain the reusable workflow practices. Do not copy upstream agents, prompts or skills.
+4. **Adopt explicitly.** Back up approved resources and record original values locally. Register one local package path. Do not create a second user-level Planner in package mode. A pre-existing Planner may shadow the package even if identical: retire or archive it only after approval, then verify the effective origin. Preserve custom variants on conflict. Apply the same checks for prompt names, including upstream collisions.
+5. **Verify before retiring anything.** Use a fresh Pi process to check extensions, commands, roles, context limits and actual resource sources. Keep old local helpers and configuration until the user explicitly approves archiving them. Do not create a second ongoing sync source.
+6. **Recover or finish.** Record receipts only after successful verification. Repeat the plan and require no pending changes. Never assume that a missing resource means permission to delete it.
+
+## Ownership and conflict rules
+
+For each managed leaf, compare the last successful receipt **A**, current local state **B** and desired state **C**. Distinguish a missing key from a null value. A resource identity must survive a repository rename or checkout relocation.
+
+| Situation | Planned action |
+| --- | --- |
+| No receipt, local absent | Create only on approved apply. |
+| No receipt, local matches | No rewrite. Ask before adopting ownership. |
+| No receipt, local differs | Conflict; preserve local value. |
+| Current equals desired | No write; reconcile receipt only if authorized. |
+| Current equals receipt; desired changed | Update the owned key. |
+| Current changed or was deleted locally | Report drift. Do not silently restore or replace it. |
+| Local and desired changed differently | Block until explicitly resolved. |
+| Desired key or role removed | Stop managing it, preserve and report the local override. |
+| Path redirected, ambiguous, or concurrently modified | Stop and re-plan. |
+
+Treat package declarations as entries identified by source, not as an owned array. Keep unrelated entries, filters and user-defined settings. Never claim ownership of all of `settings.json` or `models.json`.
+
+## Recovery contract
+
+Future sync must keep restricted backups, fingerprints, locks and a transaction journal **outside Git** in the selected agent directory. Persist intent before mutation, stage replacements, and verify each preimage immediately before writing. On restart, recover only unchanged transaction outputs. If a user edited a file after interruption, stop and preserve both versions. Never blindly undo externally managed dependency changes. Report the last verified step and how to resume. The original tier CLI's current manual backup procedure is in the [README](../README.md#local-files-and-backups).

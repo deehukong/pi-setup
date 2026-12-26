@@ -1,10 +1,10 @@
 {
-  "name": "pi-model-tiers",
+  "name": "pi-setup",
   "version": "1.0.0",
   "private": true,
-  "description": "Manage Pi chat defaults and pi-subagents routing from one tier file",
+  "description": "Portable personal Pi environment with tier-based model routing for Pi and pi-subagents",
   "type": "module",
-  "engines": { "node": ">=22.12" },
+  "engines": { "node": ">=22.19.0" },
   "scripts": {
     "check": "node apply-tiers.mjs --check",
     "apply": "node apply-tiers.mjs --apply",

@@ -1,0 +1,85 @@
+# Pi Setup architecture
+
+**Approved target, not a list of shipped features.** See [baseline](docs/baseline.md) for what exists and [milestones](MILESTONES.md) for delivery order. The goal is to clone one repository, run one resumable bootstrap command, and authenticate through Pi on macOS or Linux.
+
+## Boundaries
+
+| Owner | Responsibilities |
+| --- | --- |
+| Pi Core | Authentication, model communication, sessions, tools, context, compaction, resource loading, project trust |
+| pi-subagents | Delegation, built-in roles, worktrees, child lifecycle, gates, workflows, receipts and recovery primitives |
+| Pi Setup | Desired configuration, integration, reusable engineering practices, reviewed resources and verification |
+| Machine | Credentials, installation paths, private overrides, runtime data, backups and ownership records |
+| Each project | Requirements, decisions, code, approved checks, safety restrictions, milestones and progress |
+
+Use supported upstream configuration and public APIs. Never import implementation internals or maintain a parallel agent runtime. A working tree is not authorization to install software, trust a project, run its tests or publish changes.
+
+## Target layout and sources of truth
+
+Create directories only when they contain a working feature. Keep the root tier files for compatibility.
+
+| Path | Purpose |
+| --- | --- |
+| `model-tiers.json`, `apply-tiers.mjs`, `tiers.mjs` | Provider/model selection, thinking and context limits; existing standalone CLI and merge engine |
+| `config/{environment,dependencies,workflow-policy}.json` | Approved preferences, tested versions and provider-independent workflow limits |
+| `bin/pi-setup.mjs`, `lib/` | Thin CLI, static planning, ownership, transactions, diagnostics and upgrades |
+| `agents/`, `prompts/`, `skills/` | Custom role definitions, user-facing requests, and reusable `SKILL.md` procedures |
+| `knowledge/` | Curated Markdown index, practices, trade-offs, lessons and evidence, loaded only as needed |
+| `workflows/`, `workflows/gates/` | Executable transitions, schemas for results, approved verification steps |
+| `extensions/` | Optional integration with public Pi APIs, only for demonstrated gaps |
+| `templates/project/` | Seed project instructions, requirements, architecture, decisions and execution documents |
+| `schemas/`, `test/`, `.github/workflows/` | Configuration contracts, isolated regression fixtures and macOS/Linux validation |
+| `docs/` | Operability, compatibility, recovery and migration guidance |
+
+The repo's `AGENTS.md` governs work **on Pi Setup**. It is neither a global prompt nor the template for every project. Global guidance, if enabled, must be minimal, reviewed separately and installed only with consent.
+
+## Resource delivery
+
+Register this checkout once as a **local Pi package** using a machine-local path. Explicit `pi.prompts`, `pi.skills` and, only when needed, `pi.extensions` expose resources. `pi-subagents.agents` exposes custom agents from `agents/`. Do not copy upstream agents. Resolve one canonical path; detect moves and competing registrations. A local package loads directly from disk, so review updates before pulling executable code and restarting Pi.
+
+User and trusted project definitions can shadow package agents. Detect duplicates by effective name and source. Never enable the old example extension alongside pi-subagents. Preserve standalone CLI Planner installation; in package-managed mode avoid creating a second Planner. See [migration](docs/migration.md).
+
+## Configuration lifecycle
+
+The target is determined by `--agent-dir`, then `PI_CODING_AGENT_DIR`, then `~/.pi/agent`. Refuse a target inside the checkout. Resolve location safely and reject unsafe links. Machine-specific paths must not enter Git.
+
+1. **Plan:** read only approved configuration fields. Validate versions, schema, tier consistency, destination ownership, duplicate resources and pending transactions. Static dry runs do not call Pi, install packages, write files, access the network, or launch agents. Report prerequisites that cannot be verified statically.
+2. **Reconcile:** compare desired values with local values and previous receipts, using [per-key rules](docs/migration.md#ownership-and-conflict-rules). Print a redacted plan. Block unresolved conflicts before mutation.
+3. **Apply:** serialize writes, journal intent, back up changed files privately, stage changes, recheck local fingerprints and replace each file atomically where supported. Commit ownership receipts last. Treat external package operations as separate resumable steps, not atomic file writes.
+4. **Verify:** inspect the effective package and model mapping in a fresh process. Check resource origins, not only files. Preserve separate statuses for installed, discovered, active and provider-tested. No billable probes by default.
+
+### Planned commands
+
+| Command | Contract |
+| --- | --- |
+| `bootstrap --dry-run` | Static non-mutating plan before Pi or provider login exists |
+| `bootstrap` | Check prerequisites, reuse compatible tools, install approved missing pins, register resources, pause for native `/login`, resume, reconcile and verify |
+| `sync` | Reconcile approved configuration only; no Git pull, package upgrades or implicit deletion |
+| `doctor` | Report versions, ownership, conflicts, missing capabilities and optional features. Separate offline checks from opt-in runtime probes. |
+| `upgrade --check` / `upgrade` | Inspect proposed version changes; stage and test approved updates separately before promotion |
+| `rollback` | Recover managed local state from a verified transaction without overwriting later edits |
+| `init-project` | Preview and seed missing project-owned files without taking ownership of them |
+
+These are planned npm scripts, **not M0 commands**. `npm run check` remains a catalog-aware tier check, not a static bootstrap dry run.
+
+## Executable workflow contract
+
+Markdown explains intent. Only a managed executable path can assert completion. Bind tasks to a trusted project, approved checks and a stable run identifier. Refer to roles, never providers. Use pi-subagents workflow scripts, typed child outputs and gates. A successful dispatch or child exit is not a passing verdict.
+
+```text
+approved scope → worker → required tests → fresh reviewer → final checks
+                        ↘ failure          ↘ changes requested
+                          bounded correction → worker → repeat checks
+final checks + unchanged reviewed revision → report; otherwise block or reverify
+```
+
+- One writer by default. At most two active child agents per managed workflow. Parallel writes need separate managed worktrees and established contracts. No recursive worker delegation.
+- A failed test cannot advance to review. Allow at most two correction rounds in total. Missing, skipped, interrupted, timed-out or malformed gate evidence blocks progress. Persist the attempt count across restarts.
+- Give the read-only reviewer requirements, actual diff and test evidence, not worker conclusions. Bind approval to a fingerprint of the effective change including relevant uncommitted and new files. Recheck after final tests and after integration. A changed revision invalidates approval.
+- Reuse upstream receipts and recovery primitives. Persist only missing workflow state locally: run/task IDs, revision, attempts, transition, verdict and evidence references. Never place secrets in workflow arguments or tracked reports.
+- Raw workflow scripts lack arbitrary filesystem, shell and `runs.host` authority. Prefer supported gates. If necessary use a small trusted adapter via `pi-subagents/workflow-resources` or the documented v1 event-bus API. Bind fixed commands to approved checks; never interpolate task text into shell commands. Validate actual resolved agents and capabilities before starting.
+- Record blocked work honestly. No automatic commit, push, merge or deployment. These guarantees apply to managed workflows, not unrelated interactive sessions. Use CI or branch protection where repository-wide enforcement is needed.
+
+## Knowledge lifecycle
+
+Capture reusable lessons as proposals. Remove identifying project details, check for duplicates, document scope, alternatives, evidence and last verification, and require human review. Never harvest sessions automatically. New projects own their seeded documents immediately; later sync must not rewrite them.

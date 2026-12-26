@@ -1,27 +1,31 @@
-# Pi model tiers
+# Pi Setup
 
-Keep Pi's startup model, per-model context windows and native [pi-subagents](https://github.com/nicobailon/pi-subagents) assignments in one portable [model-tiers.json](model-tiers.json). No runtime extension or npm dependencies. The CLI merges the file into each machine's local Pi configuration. It doesn't sync credentials or sessions.
+A personal, portable development environment built on upstream [Pi](https://pi.dev) and [pi-subagents](https://github.com/nicobailon/pi-subagents). Previously `pi-model-tiers`; existing clones can [update their remote](docs/migration.md#existing-clones) without recloning.
+
+**Available now (M0):** the dependency-free tier CLI sets the startup model, context windows and native agent assignments from [model-tiers.json](model-tiers.json). It installs the read-only Planner if missing. `npm run check`, `npm run apply` and `npm test` work today. Bootstrap, sync, doctor, upgrades and managed workflows are planned, not installed commands.
+
+[Architecture](ARCHITECTURE.md) · [Decisions](DECISIONS.md) · [Baseline and gaps](docs/baseline.md) · [Migration](docs/migration.md) · [Milestones](MILESTONES.md) · [Agent instructions](AGENTS.md)
 
 ## Use on another machine
 
-1. Install Node.js 22.12+ and [Pi](https://pi.dev). Start `pi`, run `/login` for the provider(s) you use, then exit Pi. Install `pi-subagents` if it isn't installed already:
+1. Use Git, Node.js 24 (minimum 22.19.0 for Pi 1.12.0) and [Pi](https://pi.dev). Start `pi`, run `/login` for the provider(s) you use, then exit Pi. For the baseline below, install `pi-subagents` only if it isn't installed already:
 
    ```sh
-   pi install npm:pi-subagents
+   pi install npm:pi-subagents@0.91.0
    pi --list-models
    ```
 
 2. Clone this repo using a GitHub account with access. Check that the models in `model-tiers.json` are available to you. Edit that file if needed.
 
    ```sh
-   git clone https://github.com/deehukong/pi-model-tiers.git
-   cd pi-model-tiers
+   git clone https://github.com/deehukong/pi-setup.git
+   cd pi-setup
    npm run check
    ```
 
    A check returning **1** means there are pending changes, not a failed installation. **2** means an error, such as an unavailable model. **0** means the files match. The CLI checks Pi's local catalog with `--offline --no-extensions --list-models`. It doesn't send prompts or validate provider quotas. Models supplied only by third-party extensions aren't visible.
 
-3. Close running Pi sessions, then apply and verify:
+3. Check the target and assignments before applying. The current CLI overwrites the named model and thinking settings; it does not yet detect local edits to those keys. Close running Pi sessions, then apply and verify:
 
    ```sh
    npm run apply

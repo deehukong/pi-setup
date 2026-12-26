@@ -2,11 +2,17 @@
 
 This repository configures Pi and `pi-subagents` on multiple machines. Read [README.md](README.md) for prerequisites, examples, and recovery. Opening this repository is not permission to change the machine's Pi configuration.
 
+## Working on Pi Setup
+
+Read [ARCHITECTURE.md](ARCHITECTURE.md), [DECISIONS.md](DECISIONS.md), [MILESTONES.md](MILESTONES.md) and the [migration plan](docs/migration.md). Follow only the requested milestone. Roadmap commands are not available until implemented. Repository approval does not authorize a live configuration migration, global install, or publication.
+
+Prefer public Pi and pi-subagents features over custom code. Use role names rather than model IDs in prompts and workflows. Keep mandatory transitions executable and testable. Do not install this repository's `AGENTS.md` as global instructions. Keep project data, local state, and credentials outside this repository.
+
 ## Configure a machine
 
 When the user asks you to set up Pi or apply these tiers:
 
-1. Check `node --version` (22.12+), `pi --version`, and `pi list`. If `pi-subagents` is missing, explain the dependency and get approval before running `pi install npm:pi-subagents`. Have the user run `/login` in Pi if needed. Never ask for credentials in chat.
+1. Check `node --version` (22.19.0+; prefer 24), `pi --version`, and `pi list`. If `pi-subagents` is missing, explain the dependency and get approval before running `pi install npm:pi-subagents@0.91.0`. Have the user run `/login` in Pi if needed. Never ask for credentials in chat.
 2. Inspect the repository's `model-tiers.json` and run `npm run check` from the repository root. Verify the printed target: `--agent-dir` takes precedence over `PI_CODING_AGENT_DIR`, then `~/.pi/agent`. Keep the target outside the checkout.
 3. Interpret the exit code: **0** means no change is needed; **1** means changes are pending; **2** means an error. On error, stop and report the cause. Use `pi --list-models` to investigate unavailable models. Do not silently substitute another model or provider.
 4. If changes are pending and the user requested application, avoid concurrent Pi settings writes. Run `npm run apply` against the same target and record the backup path. If other sessions could be editing settings, ask the user to close them first. For a non-default target, pass the same `-- --agent-dir <directory>` to each npm command.
