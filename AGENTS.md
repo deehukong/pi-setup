@@ -1,0 +1,24 @@
+# Instructions for coding agents
+
+This repository configures Pi and `pi-subagents` on multiple machines. Read [README.md](README.md) for prerequisites, examples, and recovery. Opening this repository is not permission to change the machine's Pi configuration.
+
+## Configure a machine
+
+When the user asks you to set up Pi or apply these tiers:
+
+1. Check `node --version` (22.12+), `pi --version`, and `pi list`. If `pi-subagents` is missing, explain the dependency and get approval before running `pi install npm:pi-subagents`. Have the user run `/login` in Pi if needed. Never ask for credentials in chat.
+2. Inspect the repository's `model-tiers.json` and run `npm run check` from the repository root. Verify the printed target: `--agent-dir` takes precedence over `PI_CODING_AGENT_DIR`, then `~/.pi/agent`. Keep the target outside the checkout.
+3. Interpret the exit code: **0** means no change is needed; **1** means changes are pending; **2** means an error. On error, stop and report the cause. Use `pi --list-models` to investigate unavailable models. Do not silently substitute another model or provider.
+4. If changes are pending and the user requested application, avoid concurrent Pi settings writes. Run `npm run apply` against the same target and record the backup path. If other sessions could be editing settings, ask the user to close them first. For a non-default target, pass the same `-- --agent-dir <directory>` to each npm command.
+5. Re-run `npm run check` and require exit **0**. Report changed files and the backup path. Ask the user to restart Pi, start a new chat, and check `/subagents-models`. Resumed chats can retain earlier selections. A catalog check does not prove live access or web-tool availability.
+
+## Maintain the configuration
+
+- Treat the repository's `model-tiers.json` as the single source of truth. Do not hardcode model IDs, context windows, or role assignments in the CLI or agent prompts. Move roles between lists rather than duplicating them. Assign `supervisor` exactly once and use one context window per physical model.
+- `apply-tiers.mjs` handles CLI options and offline catalog discovery. `tiers.mjs` validates and merges settings. `agents/planner.md` is the read-only Planner template. Preserve existing local planners, unrelated settings, external CLI profiles, and overrides no longer listed in a tier.
+- Keep `--check` the default. Validate before writing, back up changed files, and make repeated applies a no-op. Preserve existing CLI flags, exit codes, and config formats unless a migration is requested. Document behavior changes in `README.md`.
+- Run `npm test` and `git diff --check` before handing off changes. Use temporary directories and synthetic catalogs for tests. Never test by applying to the user's live Pi directory, making paid model requests, or using real credentials.
+
+## Privacy and publication
+
+Never copy or commit local Pi settings, credentials, sessions, provider caches, or backups. Inspect `git status --short` and the staged diff before committing. Stage only intended files and preserve unrelated work. Commit or push only when requested. Never force-push or change repository visibility without explicit approval.
