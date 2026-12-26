@@ -1,0 +1,13 @@
+{
+  "name": "pi-model-tiers",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Manage Pi chat defaults and pi-subagents routing from one tier file",
+  "type": "module",
+  "engines": { "node": ">=22.12" },
+  "scripts": {
+    "check": "node apply-tiers.mjs --check",
+    "apply": "node apply-tiers.mjs --apply",
+    "test": "node --test"
+  }
+}

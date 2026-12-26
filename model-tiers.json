@@ -1,0 +1,20 @@
+{
+  "analysis": {
+    "model": "openai/gpt-6.3-astra",
+    "contextWindow": 320000,
+    "roles": {
+      "xhigh": ["oracle"],
+      "high": ["supervisor", "planner", "reviewer", "evidence-auditor"],
+      "medium": ["researcher"]
+    }
+  },
+  "execution": {
+    "model": "openai/gpt-6.2-sol",
+    "contextWindow": 272000,
+    "roles": {
+      "high": ["worker"],
+      "medium": ["delegate"],
+      "low": ["scout"]
+    }
+  }
+}
