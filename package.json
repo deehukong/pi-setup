@@ -6,6 +6,7 @@
   "type": "module",
   "engines": { "node": ">=22.19.0" },
   "scripts": {
+    "sync": "node apply-tiers.mjs",
     "check": "node apply-tiers.mjs --check",
     "apply": "node apply-tiers.mjs --apply",
     "test": "node --test"

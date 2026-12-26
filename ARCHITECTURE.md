@@ -48,19 +48,19 @@ The target is determined by `--agent-dir`, then `PI_CODING_AGENT_DIR`, then `~/.
 3. **Apply:** serialize writes, journal intent, back up changed files privately, stage changes, recheck local fingerprints and replace each file atomically where supported. Commit ownership receipts last. Treat external package operations as separate resumable steps, not atomic file writes.
 4. **Verify:** inspect the effective package and model mapping in a fresh process. Check resource origins, not only files. Preserve separate statuses for installed, discovered, active and provider-tested. No billable probes by default.
 
-### Planned commands
+### Command roadmap
 
 | Command | Contract |
 | --- | --- |
 | `bootstrap --dry-run` | Static non-mutating plan before Pi or provider login exists |
 | `bootstrap` | Check prerequisites, reuse compatible tools, install approved missing pins, register resources, pause for native `/login`, resume, reconcile and verify |
-| `sync` | Reconcile approved configuration only; no Git pull, package upgrades or implicit deletion |
+| `sync` | M1: tier settings only; default check, `--dry-run` for static planning, `--apply` to reconcile. No Git pull, package upgrades or implicit deletion. |
 | `doctor` | Report versions, ownership, conflicts, missing capabilities and optional features. Separate offline checks from opt-in runtime probes. |
 | `upgrade --check` / `upgrade` | Inspect proposed version changes; stage and test approved updates separately before promotion |
 | `rollback` | Recover managed local state from a verified transaction without overwriting later edits |
 | `init-project` | Preview and seed missing project-owned files without taking ownership of them |
 
-These are planned npm scripts, **not M0 commands**. `npm run check` remains a catalog-aware tier check, not a static bootstrap dry run.
+Only tier `sync` is delivered from this table in M1. `npm run check` remains a catalog-aware tier check. `--recover` is limited to an interrupted tier transaction, not general rollback.
 
 ## Executable workflow contract
 

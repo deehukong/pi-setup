@@ -1,6 +1,6 @@
 # Pi Setup delivery plan
 
-**M0 is the foundation. M1–M7 are planned, not shipped.** The first complete portable environment is the M0–M3 target. Approve work one milestone at a time. Do not use the live Pi installation as a test fixture.
+**M0 and M1 are complete. M2–M7 are planned.** The first complete portable environment is the M0–M3 target. Approve work one milestone at a time. Do not use the live Pi installation as a test fixture.
 
 ## M0 — Repository foundation
 
@@ -11,10 +11,12 @@
 
 ## M1 — Ownership and safe synchronization
 
-- [ ] Start with isolated regression tests for first adoption, conflicts and repeat application. Keep the legacy CLI flags, exit codes, default check mode and config format.
-- [ ] Separate static planning from runtime model lookup. Validate malformed input before writes. Dry-run works without Pi, login, network access or target-directory creation.
-- [ ] Track per-key ownership. Cover unchanged values, local edits/deletion, removed roles, user agent collisions, relocated checkouts, unsafe links and unrelated settings.
-- [ ] Journal before writing, lock competing operations and test interruptions after each write and before receipt commit. Preserve intervening edits. A second successful apply must be a no-op.
+- [x] Start with isolated regression tests for first adoption, conflicts and repeat application. Keep the legacy CLI flags, exit codes, default check mode and config format.
+- [x] Separate static planning from runtime model lookup. Validate malformed input before writes. Dry-run works without Pi, login, network access or target-directory creation.
+- [x] Track per-key ownership. Cover unchanged values, local edits/deletion, removed roles, user agent collisions, relocated checkouts, unsafe links and unrelated settings.
+- [x] Journal before writing, lock competing operations and test interruptions after each write and before receipt commit. Preserve intervening edits. A second successful apply must be a no-op.
+
+See [M1 evidence and limitations](docs/m1-verification.md). No live machine migration was performed.
 
 ## M2 — Bootstrap and doctor
 

@@ -2,7 +2,7 @@
 
 A personal, portable development environment built on upstream [Pi](https://pi.dev) and [pi-subagents](https://github.com/nicobailon/pi-subagents). Previously `pi-model-tiers`; existing clones can [update their remote](docs/migration.md#existing-clones) without recloning.
 
-**Available now (M0):** the dependency-free tier CLI sets the startup model, context windows and native agent assignments from [model-tiers.json](model-tiers.json). It installs the read-only Planner if missing. `npm run check`, `npm run apply` and `npm test` work today. Bootstrap, sync, doctor, upgrades and managed workflows are planned, not installed commands.
+**Available now (M1):** the dependency-free tier CLI sets the startup model, context windows and native agent assignments from [model-tiers.json](model-tiers.json). It seeds the read-only Planner, tracks owned settings and detects conflicts. `npm run sync -- --dry-run` previews tier changes without Pi. Bootstrap, doctor, upgrades, package migration and managed workflows are still planned.
 
 [Architecture](ARCHITECTURE.md) · [Decisions](DECISIONS.md) · [Baseline and gaps](docs/baseline.md) · [Migration](docs/migration.md) · [Milestones](MILESTONES.md) · [Agent instructions](AGENTS.md)
 
@@ -20,12 +20,13 @@ A personal, portable development environment built on upstream [Pi](https://pi.d
    ```sh
    git clone https://github.com/deehukong/pi-setup.git
    cd pi-setup
+   npm run sync -- --dry-run
    npm run check
    ```
 
    A check returning **1** means there are pending changes, not a failed installation. **2** means an error, such as an unavailable model. **0** means the files match. The CLI checks Pi's local catalog with `--offline --no-extensions --list-models`. It doesn't send prompts or validate provider quotas. Models supplied only by third-party extensions aren't visible.
 
-3. Check the target and assignments before applying. The current CLI overwrites the named model and thinking settings; it does not yet detect local edits to those keys. Close running Pi sessions, then apply and verify:
+3. Check the target and assignments. On a machine with existing settings, review [ownership and recovery](#ownership-and-recovery) before adopting any keys. Close running Pi sessions, then apply and verify:
 
    ```sh
    npm run apply
@@ -48,17 +49,29 @@ Context windows apply to a physical model, not a role. Set one window per provid
 
 To reuse changes elsewhere, commit **only the tier file** and push it. On the second machine run `git pull --ff-only` followed by `npm run apply`. This project does not watch files, upload changes automatically, or synchronize a separate `~/.pi/agent/model-tiers.json`.
 
-## Local files and backups
+## Ownership and recovery
 
-The target is `~/.pi/agent` unless `PI_CODING_AGENT_DIR` or `--agent-dir` selects another Pi directory. The CLI creates missing settings files and merges these keys:
+`npm run sync --` is an alias for `node apply-tiers.mjs`. The default is still a catalog-aware check. Use **`--dry-run`** for a strictly static plan with no Pi invocation, network, login, writes or directory creation. Availability remains unverified until `--check` or `--apply`. Pi itself may initialize auth or catalog files during discovery, even offline.
+
+The target is `~/.pi/agent` unless `PI_CODING_AGENT_DIR` or `--agent-dir` selects another directory. Use the same target throughout. It must not overlap this checkout. The CLI creates missing settings files and merges these keys:
 
 - `settings.json`: `defaultProvider`, `defaultModel`, the selected `modelThinkingLevels` entry, and `subagents.agentOverrides.<role>.{model,thinking}`.
 - `models.json`: `providers.<provider>.modelOverrides.<id>.contextWindow`.
 - `agents/planner.md`: installed only if `planner` is assigned and this file doesn't exist.
 
-Unrelated settings and existing planner files are preserved. Removing a name from the tier file stops managing it; it does **not** delete existing overrides. To reset an old override, remove the corresponding local keys explicitly. Loading a different subagent profile may replace the mapping; re-run `npm run check` to detect drift.
+**New vs. existing settings.** Newly written settings are tracked individually in `<target>/pi-setup/ownership.json`. Matching pre-existing settings stay unowned until explicitly adopted. This matters when migrating from M0: adopt the matching baseline *before* changing tiers. To review and then adopt matches (and apply any other pending changes):
 
-Before changes, the tool saves original files under the target's `backup-tiers-*` directory. To undo, close Pi, copy backed-up files over their target counterparts, and remove only files newly created by that apply. Backups may contain local secrets. Keep them and the Pi agent directory **outside the checkout**. Pi itself may initialize empty auth or catalog files during model discovery.
+```sh
+npm run sync -- --dry-run --adopt
+npm run apply -- --adopt
+npm run check
+```
+
+`--adopt` is not a force option. Different unowned values, local edits or deletions that diverge from the desired state, and conflicting user-agent definitions stop the operation (exit 2). Inspect the reported field privately. Reconcile it manually with the desired value or choose a different tier configuration, then preview again. Removing a role releases ownership without deleting its local overrides. Existing Planner customizations are never overwritten; a differing first-install Planner requires manual resolution. See the [conflict rules](docs/migration.md#ownership-and-conflict-rules).
+
+**Interrupted apply.** Stop other writers. Run `node apply-tiers.mjs --recover` with the original `--agent-dir` if applicable. This needs neither Pi nor login. It rejects a live lock, verifies the journal and backups, then reverses uncommitted outputs or confirms a completed receipt. It refuses ambiguous changes. Do not delete the journal if recovery reports a conflict: preserve local edits, inspect the backup privately, and reconcile the target before retrying. After recovery, dry-run again. This is not a general undo command.
+
+Backups of changed files are stored privately under `<target>/pi-setup/backup-*` and may contain secrets. For a **completed** apply, manual undo must also restore the matching ownership receipt (backed up as `ownership.json`), or remove it only if this operation first created it. Never overwrite later edits. Keep all local state out of Git. The writer lock coordinates this utility only; close other editors and Pi sessions when applying. Use a local filesystem with hard links and atomic rename.
 
 ```sh
 # Optional machine-local config (ignored by Git)

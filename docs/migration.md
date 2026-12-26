@@ -20,7 +20,11 @@ The tag should resolve to `ee255a6bd1ae48a0861cbf350d2f9e1d2e868515`. The ancest
 
 The tier commands and configuration format remain intact. See the [README](../README.md) for usage. The original implementation can be inspected with `git show pre-pi-setup:tiers.mjs` without resetting any branch. Do not restore an old checkout over a live configuration.
 
-## Future machine migration — not performed at M0
+## Machine migration
+
+M1 covers tier settings and a one-time Planner seed only. Run `npm run sync -- --dry-run --adopt` to inspect the existing machine before changing the tier file. Only after approval, `npm run apply -- --adopt` records matching settings and applies pending additions. A plain check may report matching *unowned* values with exit 0; this is not adoption. Unrelated settings do not enter the ownership receipt. See [recovery](../README.md#ownership-and-recovery).
+
+The remaining package and prompt migration below is future work:
 
 1. **Inventory without export.** Identify configured versions, installation method, canonical paths, declared resources and their effective names. Compare only the intended files/fields. Do not collect credentials, session contents, histories, unrelated project data or backups.
 2. **Plan without side effects.** Classify matches, unmanaged differences, local customizations, missing resources and possible duplicate packages. Report unknowns separately. Present conflicts and installation actions before writing.
@@ -33,7 +37,7 @@ The tier commands and configuration format remain intact. See the [README](../RE
 
 For each managed leaf, compare the last successful receipt **A**, current local state **B** and desired state **C**. Distinguish a missing key from a null value. A resource identity must survive a repository rename or checkout relocation.
 
-| Situation | Planned action |
+| Situation | Action |
 | --- | --- |
 | No receipt, local absent | Create only on approved apply. |
 | No receipt, local matches | No rewrite. Ask before adopting ownership. |
@@ -49,4 +53,4 @@ Treat package declarations as entries identified by source, not as an owned arra
 
 ## Recovery contract
 
-Future sync must keep restricted backups, fingerprints, locks and a transaction journal **outside Git** in the selected agent directory. Persist intent before mutation, stage replacements, and verify each preimage immediately before writing. On restart, recover only unchanged transaction outputs. If a user edited a file after interruption, stop and preserve both versions. Never blindly undo externally managed dependency changes. Report the last verified step and how to resume. The original tier CLI's current manual backup procedure is in the [README](../README.md#local-files-and-backups).
+M1 keeps restricted backups, fingerprints, a writer lock and a pending transaction journal **outside the checkout** in the selected agent directory's `pi-setup/` subdirectory. Persist intent before mutation, stage replacements, and verify each preimage immediately before writing. On restart, recover only unchanged transaction outputs. If a user edited a file after interruption, stop and preserve both versions. Never blindly undo externally managed dependency changes. Report the last verified step and how to resume. The current CLI's recovery procedure is in the [README](../README.md#ownership-and-recovery). Historical `backup-tiers-*` folders predate ownership and do not contain receipts.
