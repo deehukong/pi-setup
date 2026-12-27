@@ -27,20 +27,34 @@ function report({dir,adopt}, {pi,packages,tierPlan,guard}, {checkout,pins,portab
 async function main() {
   const {positionals,values,tokens} = parseArgs({allowPositionals:true,tokens:true,options:{
     'dry-run':{type:'boolean'},apply:{type:'boolean'},runtime:{type:'boolean'},adopt:{type:'boolean'},
-    config:{type:'string'},'agent-dir':{type:'string'},project:{type:'string'},help:{type:'boolean',short:'h'}
+    config:{type:'string'},'agent-dir':{type:'string'},project:{type:'string'},help:{type:'boolean',short:'h'},
+    check:{type:'boolean'},cache:{type:'string'},'stage-dir':{type:'string'}
   }});
   const [command] = positionals;
   if (command !== 'init-project' && values.project !== undefined) throw new Error('--project is only supported by init-project');
-  if (command === 'init-project') {
+  if (command !== 'upgrade' && ['check','cache','stage-dir'].some(name => values[name] !== undefined)) {
+    throw new Error('--check, --cache and --stage-dir are only supported by upgrade');
+  }
+  if (command === 'init-project' || command === 'upgrade') {
     const seen = new Set();
     for (const {kind,name} of tokens) {
       if (kind !== 'option') continue;
       if (seen.has(name)) throw new Error(`Repeated option: --${name}`);
       seen.add(name);
     }
-    if (positionals.length !== 1 || [...seen].some(name => !['project','dry-run','apply','help'].includes(name)) ||
-        (values.apply && values['dry-run']) || (values.help && seen.size !== 1)) {
-      throw new Error('Incompatible init-project arguments; see --help');
+    const preview = command === 'upgrade' ? 'check' : 'dry-run';
+    const allowed = command === 'upgrade' ? ['agent-dir','check','apply','cache','stage-dir','help'] : ['project','dry-run','apply','help'];
+    if (positionals.length !== 1 || [...seen].some(name => !allowed.includes(name)) ||
+        (values.apply && values[preview]) || (values.help && seen.size !== 1)) {
+      throw new Error(`Incompatible ${command} arguments; see --help`);
+    }
+    if (!values.help && command === 'upgrade') {
+      if (!values['agent-dir']?.trim()) throw new Error('Upgrade requires explicit --agent-dir DIR');
+      if (values.apply ? !values.cache?.trim() || !values['stage-dir']?.trim() : values.cache !== undefined) {
+        throw new Error('Upgrade --apply requires --cache DIR and --stage-dir DIR; --cache is only supported with --apply');
+      }
+      const {upgrade} = await import('../lib/upgrade.mjs');
+      return upgrade({agent:values['agent-dir'],stage:values['stage-dir'],cache:values.cache,apply:values.apply});
     }
     if (!values.help) {
       const {initProject} = await import('../lib/init-project.mjs');
@@ -51,11 +65,13 @@ async function main() {
     console.log(`npm run bootstrap -- [--dry-run | --apply] [--adopt] [--config FILE] [--agent-dir DIR]
 npm run doctor -- [--runtime] [--config FILE] [--agent-dir DIR]
 node bin/pi-setup.mjs init-project --project DIR [--dry-run | --apply]
-Exit: 0 matched, 1 pending, 2 conflict/error. --apply approves listed installations and tier changes.
-init-project previews by default; its --apply only seeds missing documents in an existing directory.`);
+node bin/pi-setup.mjs upgrade --agent-dir DIR [--check [--stage-dir DIR] | --apply --cache DIR --stage-dir DIR]
+Exit: 0 matched, 1 pending, 2 conflict/error. --apply approves only the named command's changes.
+init-project previews by default; its --apply only seeds missing documents in an existing directory.
+upgrade previews by default; its --apply only stages a private Pi runtime, never selects it.`);
     return 0;
   }
-  if (positionals.length !== 1 || !['bootstrap','doctor'].includes(command)) throw new Error('Choose bootstrap, doctor or init-project');
+  if (positionals.length !== 1 || !['bootstrap','doctor'].includes(command)) throw new Error('Choose bootstrap, doctor, init-project or upgrade');
   const doctor = command === 'doctor';
   if ((doctor && (values.apply || values.adopt || values['dry-run'])) || (!doctor && values.runtime) ||
       (values.apply && values['dry-run'])) throw new Error('Incompatible options; see --help');

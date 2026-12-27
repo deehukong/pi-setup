@@ -2,7 +2,7 @@
 // Pi binary, provider environment, home directory or project data is inherited.
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,existsSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,renameSync,rmSync,statSync,symlinkSync,writeFileSync} from 'node:fs';
+import {constants,copyFileSync,cpSync,existsSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,renameSync,rmSync,statSync,symlinkSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {onPath} from '../lib/runtime.mjs';
@@ -20,8 +20,12 @@ try {
   symlinkSync(onPath('git'),join(bin,'git'));
   // Use Node's bundled npm, not a host package-manager wrapper.
   symlinkSync(resolve(process.execPath,'../../lib/node_modules/npm/bin/npm-cli.js'),join(bin,'npm'));
-  const env = {HOME:home,PATH:bin,PI_CODING_AGENT_DIR:dir,PI_OFFLINE:'1',npm_config_offline:'true',
-    npm_config_cache:resolve(cache),npm_config_logs_max:'0',npm_config_update_notifier:'false'};
+  const scratch = join(home,'tmp');
+  mkdirSync(scratch);
+  const copy = join(home,'cache');
+  cpSync(join(resolve(cache),'_cacache'),join(copy,'_cacache'),{recursive:true,mode:constants.COPYFILE_FICLONE});
+  const env = {HOME:home,PATH:bin,TMPDIR:scratch,PI_CODING_AGENT_DIR:dir,PI_OFFLINE:'1',npm_config_offline:'true',
+    npm_config_cache:copy,npm_config_globalconfig:join(home,'npmrc'),npm_config_logs_max:'0',npm_config_update_notifier:'false'};
   function run(args,status=0,expected,cwd=home) {
     const result = spawnSync(process.execPath,args,{env,cwd,timeout:90000,encoding:'utf8'});
     const output = result.stdout+result.stderr;
@@ -98,7 +102,8 @@ try {
   mkdirSync(other);
   writeFileSync(join(other,'package.json'),JSON.stringify({name:'fixture',pi:{skills:[]}}));
   const filter = {source:other,skills:[]};
-  const pin = 'npm:pi-subagents@0.91.0';
+  const {subagents} = JSON.parse(readFileSync(join(root,'config/dependencies.json')));
+  const pin = `npm:${subagents.package}@${subagents.version}`;
   for (const source of ['npm:pi-subagents',undefined]) {
     const existing = join(home,source ? 'already declared' : 'not declared');
     mkdirSync(existing);

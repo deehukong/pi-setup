@@ -1,0 +1,88 @@
+name: Pi Setup verification
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: ${{ matrix.lane }} / ${{ matrix.os }} / Node ${{ matrix.node }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+        node: ['22.19.0', '24.24.0']
+        lane: [synthetic, upstream]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - name: Create a disposable environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          scratch=$(mktemp -d "$RUNNER_TEMP/pi-setup.XXXXXXXX")
+          mkdir "$scratch/home" "$scratch/tmp"
+          {
+            echo "HOME=$scratch/home"
+            echo "TMPDIR=$scratch/tmp"
+            echo "PI_CODING_AGENT_DIR=$scratch/agent"
+            echo "PI_SETUP_SCRATCH=$scratch"
+            echo 'GIT_CONFIG_NOSYSTEM=1'
+            echo 'PI_OFFLINE=1'
+            echo 'npm_config_offline=true'
+            echo 'npm_config_update_notifier=false'
+          } >> "$GITHUB_ENV"
+          node -p '[process.platform,process.arch,process.version]'
+          npm --version
+          git --version
+      - name: Synthetic suite and strict Node gate
+        if: matrix.lane == 'synthetic'
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 022
+          git diff --check HEAD^ HEAD
+          npm test
+          node --input-type=module -e 'import {check} from "./workflows/gates.mjs"; const result = await check(process.cwd()); console.log(result); if (result.failed) process.exitCode = 1'
+          git diff --exit-code HEAD
+      - name: Warm a private, per-job npm cache from the public registry
+        if: matrix.lane == 'upstream'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for release in from to; do
+            pi=$(node -p "require('./config/upgrades.json').$release.pi")
+            subagents=$(node -p "require('./config/upgrades.json').$release.subagents")
+            [[ $pi =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $subagents =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            echo "Preparing Pi $pi and pi-subagents $subagents"
+            env -i PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" npm install \
+              --registry=https://registry.npmjs.org/ --prefix "$PI_SETUP_SCRATCH/$release" \
+              --cache "$PI_SETUP_SCRATCH/cache" --no-save --ignore-scripts --no-audit --no-fund \
+              "@earendil-works/pi-coding-agent@$pi" "pi-subagents@$subagents"
+          done
+      - name: Isolated offline bootstrap, upgrade, rollback and loopback workflows
+        if: matrix.lane == 'upstream'
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 022
+          cache="$PI_SETUP_SCRATCH/cache"
+          node scripts/smoke.mjs "$cache"
+          node scripts/upgrade-smoke.mjs "$cache"
+          node scripts/workflow-smoke.mjs "$cache"
+          node scripts/workflow-smoke.mjs "$cache" --managed
+          node scripts/workflow-smoke.mjs "$cache" --milestone
+          git diff --exit-code HEAD

@@ -1,6 +1,6 @@
 # Pi Setup delivery plan
 
-**M0–M2 are published. M2 remediation `fdea5af` supersedes the defective checkpoint `0433c6c`. M3 and M4 are committed locally. The [M4 fix](docs/m4-verification.md#post-checkpoint-remediation) `920361a` supersedes defective checkpoint `3f4afd7`. M5 `04b8f0a` is committed locally for serial Node tasks. M6 is implemented locally; M7 is planned.** The first complete portable environment is the M0–M3 target. Approve work one milestone at a time. Do not use the live Pi installation as a test fixture.
+**M0–M2 are published. M2 remediation `fdea5af` supersedes the defective checkpoint `0433c6c`. M3 and M4 are committed locally. The [M4 fix](docs/m4-verification.md#post-checkpoint-remediation) `920361a` supersedes defective checkpoint `3f4afd7`. M5 `04b8f0a` is committed locally for serial Node tasks. M6 `b884ee1` is committed locally. M7 is implemented locally for the reviewed private runtime transition.** The first complete portable environment is the M0–M3 target. Approve work one milestone at a time. Do not use the live Pi installation as a test fixture.
 
 ## M0 — Repository foundation
 
@@ -60,8 +60,10 @@ See [M6 verification and recovery](docs/m6-verification.md). The [index](knowled
 
 ## M7 — Controlled upgrades and hardening
 
-- [ ] Verify compatibility checks, explicit upgrades, migrations and recovery on old and new version combinations. Reject unsupported combinations before mutation.
-- [ ] Run automated checks on Linux and macOS with supported Node versions, synthetic providers and temporary homes. Publish recovery and release guidance. Never require personal credentials in CI.
+- [x] Verify compatibility checks, explicit upgrades, migrations and recovery on old and new version combinations. Reject unsupported combinations before mutation.
+- [x] Run automated checks on Linux and macOS with supported Node versions, synthetic providers and temporary homes. Publish recovery and release guidance. Never require personal credentials in CI.
+
+See [M7 evidence and scope](docs/m7-verification.md) and [release and recovery guidance](docs/releases.md). The local Linux and macOS matrix ran on arm64. Hosted Actions execution and publication are separate from these local results.
 
 ## Evidence for each milestone
 

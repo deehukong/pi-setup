@@ -2,7 +2,7 @@
 
 A personal, portable development environment built on upstream [Pi](https://pi.dev) and [pi-subagents](https://github.com/nicobailon/pi-subagents). Previously `pi-model-tiers`; existing clones can [update their remote](docs/migration.md#existing-clones) without recloning.
 
-**M6 adds [an on-demand knowledge index](knowledge/README.md) and [create-only project initialization](#initialize-a-project)**. Bootstrap, diagnostics, portable resources, opt-in managed Node workflows and the original tier CLI remain available. [model-tiers.json](model-tiers.json) controls startup and role models, thinking levels and context limits. Automatic upgrades are not included.
+Bootstrap and verify a user-scoped Pi installation, [initialize a project](#initialize-a-project), consult the [knowledge index](knowledge/README.md) or opt into managed Node workflows. [model-tiers.json](model-tiers.json) controls startup and role models, thinking levels and context limits. [Controlled upgrades](#controlled-upgrades) are explicit and never replace your current runtime.
 
 [Architecture](ARCHITECTURE.md) · [Decisions](DECISIONS.md) · [Baseline and gaps](docs/baseline.md) · [Migration](docs/migration.md) · [Milestones](MILESTONES.md) · [Agent instructions](AGENTS.md)
 
@@ -22,6 +22,25 @@ Review the target and plan. In a terminal bootstrap asks before applying; withou
 - It registers `npm:pi-subagents@0.91.0` and this checkout via native Pi commands. Keep the checkout in place. Updates here can change what Pi loads. Review existing installations and [migration conflicts](docs/migration.md#machine-migration) before applying. Bootstrap rechecks for user-agent collisions before installation and after fresh runtime verification; a collision during an approved catalog or runtime recheck leaves verification pending.
 - If a model is unavailable, run the printed command, use **`/login` in Pi**, exit and rerun bootstrap. Never put credentials in this repo or a chat. Check the printed catalog command if already authenticated. The offline catalog excludes extension-only providers. No model is silently substituted.
 - Exit **0** means matched or completed for the requested checks, **1** means pending, **2** means conflict or error. The standalone tier CLI still treats unavailable models as errors. Repeat bootstrap to resume; it rechecks actual state and skips completed installation steps.
+
+## Controlled upgrades
+
+The only reviewed transition is a **private bootstrap runtime** from Pi **1.11.0 to 1.12.0**, keeping pi-subagents **0.91.0** and the same verified profile. If already on the active pins there is no upgrade to apply. Pi on a manager-controlled `PATH`, unowned packages, other version pairs and modified or incomplete profiles need separate operator review. Do not change the pins or edit a receipt to make a check pass.
+
+```sh
+node bin/pi-setup.mjs upgrade --check --agent-dir "$profile"
+```
+
+Set `profile` to the existing agent directory. `--check` is the default. It inspects files and metadata without invoking Pi or npm. **0** means current or a specified stage verifies, **1** means an eligible upgrade is pending, **2** means stop. Check the old release's verification and [release and recovery guide](docs/releases.md) first. Do not use an untrusted cache or run concurrent writers.
+
+After approval, use a fresh `stage` path under an existing private parent and a separate populated `cache`:
+
+```sh
+node bin/pi-setup.mjs upgrade --apply --agent-dir "$profile" --cache "$cache" --stage-dir "$stage"
+node bin/pi-setup.mjs upgrade --check --agent-dir "$profile" --stage-dir "$stage"
+```
+
+This stages and version-checks a candidate offline. It does **not** select it, change shell startup files or migrate any settings. A successful stage is not a successful shared-profile check. Follow the [selection and rollback steps](docs/releases.md#select-and-verify) in a separate shell before relying on the candidate. Retain the original runtime and known-good checkout.
 
 ## Diagnostics and delegation
 
@@ -166,4 +185,4 @@ node apply-tiers.mjs --agent-dir "$HOME/.pi/agent" --apply
 
 ## Tests
 
-Run `npm test` for isolated synthetic cases. See [M3 verification](docs/m3-verification.md) for resource precedence tests, [M5 verification](docs/m5-verification.md) for the separate offline smokes and [M6 verification](docs/m6-verification.md) for initialization and sync isolation.
+Run `npm test` for isolated synthetic cases. See [M3 verification](docs/m3-verification.md) for resource precedence tests, [M5 verification](docs/m5-verification.md) for the separate offline smokes [M6 verification](docs/m6-verification.md) for initialization and sync isolation, and [M7 evidence](docs/m7-verification.md) for the cross-platform matrix and upgrade smoke.

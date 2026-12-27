@@ -30,6 +30,10 @@ Bootstrap stores hashes of the individual package sources it creates under `<tar
 
 Package installs are external steps, not part of the tier rollback journal. Existing settings are backed up under `pi-setup/backup-packages-*`. If interrupted, inspect the settings and installed versions, use tier recovery for an abandoned lock, then preview and resume. An install interrupted before its source hash is saved may appear as an unowned match. Never overwrite later changes from a backup. A committed `ownership.json` means tier writes completed, not that bootstrap verification passed. Bootstrap records its verified fingerprint only after the fresh runtime passes. The fingerprint includes Pi and extension file identities. A failed approved catalog or runtime recheck marks previous success pending; doctor does not write that record. Resolve runtime errors and rerun bootstrap.
 
+## Private runtime upgrade
+
+Only the reviewed Pi 1.11.0 → 1.12.0 private runtime transition with pi-subagents 0.91.0 is supported. `upgrade --check` requires the previous profile's valid verification and the same registered checkout path. A stage is a new executable tree, **not** a new agent directory. No credentials, sessions, tier ownership or package manager state are copied into it. Follow the [release and recovery guide](releases.md); migration of the runtime verification fingerprint and rollback both require a separate operator decision. Never restore stale settings over later edits.
+
 ## Portable resource migration
 
 M3 uses one registered checkout, not a copy or sync of user Markdown. The first static preview after upgrading from M2 should report pending verification or an explicit conflict. Resolve conflicts before applying. Do not use the original M2 checkpoint `0433c6c` as proof of successful verification.

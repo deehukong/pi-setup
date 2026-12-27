@@ -56,11 +56,15 @@ The target is determined by `--agent-dir`, then `PI_CODING_AGENT_DIR`, then `~/.
 | `bootstrap` | Check prerequisites, reuse compatible tools, install approved missing pins, register resources, pause for native `/login`, resume, reconcile and verify |
 | `sync` | M1: tier settings only; default check, `--dry-run` for static planning, `--apply` to reconcile. No Git pull, package upgrades or implicit deletion. |
 | `doctor` | Report versions, ownership, conflicts, missing capabilities and optional features. Separate offline checks from opt-in runtime probes. |
-| `upgrade --check` / `upgrade` | Inspect proposed version changes; stage and test approved updates separately before promotion |
-| `rollback` | Recover managed local state from a verified transaction without overwriting later edits |
+| `upgrade --check` / `upgrade --apply` | M7: static eligibility by default; stage and version-check the reviewed private runtime separately. The operator selects it and verifies the shared profile. |
+| `rollback` | Roadmap only, not an implemented command. For M7 restore the original selection and matching release; for interrupted tier writes use `--recover`. |
 | `init-project` | Preview and seed missing project-owned files without taking ownership of them |
 
 M1 delivered tier `sync`; M2 adds `bootstrap` and `doctor` (opt in with `--runtime` to load trusted extensions). M6 adds static `init-project --project DIR` (preview unless `--apply` is explicit). `npm run check` remains a catalog-aware tier check. `--recover` is limited to an interrupted tier transaction, not general rollback.
+
+### M7 release boundary
+
+`config/upgrades.json` binds an exact source pair to the destination in `config/dependencies.json`. The supported update changes Pi only. `upgrade` requires a verified private bootstrap source, managed registrations and an idle profile. It stages into a new directory, records intent, uses a disposable npm cache copy and isolated environment, and writes readiness last. It neither transfers ownership nor writes to the source. Recovery is by retaining both installations and explicitly selecting the known-good one. Any bootstrap verification update on selection is a separate, approved operation. See [release and recovery](docs/releases.md).
 
 ## Executable workflow contract
 
