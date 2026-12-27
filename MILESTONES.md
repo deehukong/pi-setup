@@ -1,6 +1,6 @@
 # Pi Setup delivery plan
 
-**M0–M2 are published. M2 remediation `fdea5af` supersedes the defective checkpoint `0433c6c`. M3 is committed locally. M4 is implemented locally for the Node test profile but [blocked by final review](docs/m4-verification.md#final-review-blocked); M5–M7 are planned.** The first complete portable environment is the M0–M3 target. Approve work one milestone at a time. Do not use the live Pi installation as a test fixture.
+**M0–M2 are published. M2 remediation `fdea5af` supersedes the defective checkpoint `0433c6c`. M3 is committed locally. M4 checkpoint `3f4afd7` has two known validation defects; the [local remediation](docs/m4-verification.md#post-checkpoint-remediation) was tested on macOS. M5–M7 are planned.** The first complete portable environment is the M0–M3 target. Approve work one milestone at a time. Do not use the live Pi installation as a test fixture.
 
 ## M0 — Repository foundation
 
@@ -38,8 +38,8 @@ See [M3 verification and limits](docs/m3-verification.md). The prompts are advis
 ## M4 — Deterministic implementation workflow
 
 - [x] Prove the installed upstream gate and delegation contracts with fixtures. Add a thin integration only for demonstrated gaps.
-- [ ] Require worker completion, passing tests, a fresh read-only review with a valid typed verdict and final checks against the approved revision.
-- [ ] Demonstrate failure on skipped checks, timeouts, malformed verdicts, stale diffs and unauthorized reviewer writes. Bound corrections to two and emit evidence or an explicit blocked state. No auto-publication.
+- [x] Require worker completion, passing tests, a fresh read-only review with a valid typed verdict and final checks against the approved revision.
+- [x] Demonstrate failure on skipped checks, timeouts, malformed verdicts, stale diffs and unauthorized reviewer writes. Bound corrections to two and emit evidence or an explicit blocked state. No auto-publication.
 
 See [M4 verification and limits](docs/m4-verification.md). Only the explicitly loaded `/pi-implement` command is managed; `/implement` remains advisory.
 

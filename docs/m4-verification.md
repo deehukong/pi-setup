@@ -2,14 +2,14 @@
 
 Local work on M3 `0cc121f`. [Opt-in usage](../README.md#managed-implementation-m4). This is one bounded implementation task, not the milestone scheduler, a replacement for CI or a global policy. The package manifest remains unchanged. No live installation, migration, publication or billable model requests were made in testing.
 
-## Final review: blocked
+## Checkpoint review: `3f4afd7`
 
-The independent Reviewer returned **REQUEST_CHANGES** after both correction rounds. The parent reran `npm test` (173/173), the fixed test gate (173/173), both workflow smokes, the M3 smoke and whitespace checks successfully. Two additional synthetic counterexamples were independently reproduced using the existing fixture builders:
+The independent Reviewer returned **REQUEST_CHANGES** on the original checkpoint after both correction rounds. The parent reran `npm test` (173/173), the fixed test gate (173/173), both workflow smokes, the M3 smoke and whitespace checks successfully. Two additional synthetic counterexamples were independently reproduced using the existing fixture builders:
 
 - **P1, `workflows/gates.mjs`:** an indented failing result with `# TODO` and its plan inside the diagnostics of an `ok` record, or a nonnumeric per-result duration, still returns one passed test. The validator must reject malformed success diagnostics, not just contradictory top-level records.
 - **P2, `extensions/workflow-rpc.mjs`:** adding a second closure for the same designated runner, with exit code 1 instead of 0, to both copies of the proof still yields `ok: true`. Require a unique matching runner closure before accepting its exit evidence.
 
-Neither malformed input was observed from normal pinned upstream runs. These are validator failures, so do not rely on a managed approval for real work. A separately authorized remediation and independent review are needed. The following describes the intended contract and evidence to date.
+Neither malformed input was observed from normal pinned upstream runs. Do not rely on a managed approval from `3f4afd7`. The [remediation](#post-checkpoint-remediation) tests both counterexamples separately.
 
 ## Why an adapter is needed
 
@@ -59,5 +59,22 @@ On macOS arm64, Node 24.24.0, all 34 focused tests and all 170 tests in `npm tes
 Independent review found that a contradictory `# SKIP` or bailout still passed; a successful native wake could start before targeted status was verified and write after approval; and broken Reviewer preflight could retain the claim without sending a second spawn. The new regressions reproduced all three failures. The correction reconciles framed native TAP records with every plan and the summary, latches the parent restriction until settlement, and marks the send boundary separately from preflight. A failure at or after possible emission still blocks conservatively.
 
 On macOS arm64, Node 24.24.0, all 37 focused tests and all 173 tests in `npm test` passed. The isolated managed smoke passed with Pi 1.12.0 and pi-subagents 0.91.0. It holds the successful workflow's targeted status reply until the real native wake starts, then holds the model's write until the command returns. It also injects an unrelated start notification (not a second real turn); the delayed write was denied. Malformed synthetic project settings caused a redacted pre-dispatch refusal, one observed Worker receipt, no Reviewer spawn, and release of the project claim. The dropped-reply case still retained its claim and denied both the late write and a second managed request.
+
+## Post-checkpoint remediation
+
+- `workflows/gates.mjs` accepts an `ok` diagnostic only when the block contains the native `duration_ms` (finite, nonnegative decimal) followed by one quoted `type` (`test` or `suite`). Extra fields, malformed framing and hidden records are rejected at all nesting levels. `not ok` results can carry ordinary multiline assertion details but cannot authorize review.
+- `extensions/workflow-rpc.mjs` checks the shape and identity of every runner or writer closure and rejects duplicate instance IDs before selecting the designated runner. That runner must have an observed close timestamp, zero exit and null signal. Valid unrelated instances are allowed.
+
+Using the two updated `test/implementation*.test.mjs` files in a temporary `git archive 3f4afd7`, the command below reproduced failures in 14 malformed diagnostic cases and three duplicate-identity cases. Node also counted their two enclosing tests as failed. The same selection passed 32/32 with the fixes:
+
+```sh
+node --test --test-name-pattern='successful Node TAP diagnostics|exactly one clean closure' test/implementation*.test.mjs
+```
+
+An independent review confirmed both original counterexamples were fixed but found that filtering by ID silently discarded `null` entries. The parent reproduced the bypass. All 16 new malformed-inventory cases failed on that intermediate filter and passed after the full inventory check. These cases are separate from the checkpoint comparison above.
+
+On macOS arm64, Node 24.24.0, the focused suite passed 86/86. `npm test` and the managed Node gate each passed 222/222 without skips. Both isolated workflow smokes, the M3 bootstrap smoke and `git diff --check` passed. The managed smoke verified actual clean native runner proofs as well as the negative checks above. The duplicate and malformed counterexamples use synthetic inputs, not claims about normal upstream output.
+
+## Limits
 
 The validator rejects nonsequential numbering instead of guessing, including when the native reporter emits it for file-wrapper results alongside ordinary results. Not exercised: live credentials or provider quality, TUI interaction, Linux, minimum Node, adversarial extensions or filesystem races, power loss or full session recovery. Tool ceilings are not an OS sandbox; the Worker and test code can run programs with the user's privileges. Use isolation when appropriate. No promises are made about unrelated interactive sessions.

@@ -54,7 +54,7 @@ These are **instructions, not executable gates**. They do not grant permission t
 
 ## Managed implementation (M4)
 
-**Not approved for use.** [Final review found two cases](docs/m4-verification.md#final-review-blocked) where contradictory evidence can be accepted. Use only isolated fixtures until corrected.
+**Do not rely on results from checkpoint `3f4afd7`.** It can accept malformed test diagnostics or duplicate runner closures. The [remediation](docs/m4-verification.md#post-checkpoint-remediation) requires strictly framed successful Node test records and exactly one closure for the designated runner. Reverify earlier results on the corrected code.
 
 `/implement` is still a prompt. **`/pi-implement` is a separate, explicitly loaded extension**, not enabled by bootstrap. Use it only for a trusted Git project whose approved suite is exactly `node --test --test-reporter=tap`. Review the extension and project first: tests run code from the working tree with your privileges, and child and parent turns can incur charges. Use an isolated environment when needed. Keep secrets out of the requirements and changes: the Reviewer and its model provider receive changed text, which may be retained upstream.
 

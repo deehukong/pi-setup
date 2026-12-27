@@ -171,10 +171,21 @@ function tapResults(body,plan) {
     group.failed ||= failedResult;
     const diagnostic = `${indent}  `;
     if (lines[++i]!==`${diagnostic}---`) invalid();
+    // Node emits only duration_ms and type for an ok result, in that order.
+    // A not ok result can carry additional, user-controlled error detail.
+    if (!failedResult) {
+      const durationLine = lines[++i];
+      if (!durationLine?.startsWith(diagnostic)) invalid();
+      const duration = /^duration_ms: ((?:0|[1-9]\d*)(?:\.\d+)?)$/.exec(durationLine.slice(diagnostic.length))?.[1];
+      if (!Number.isFinite(Number(duration))) invalid();
+    }
     let kind;
     for (++i;i<lines.length && lines[i]!==`${diagnostic}...`;i++) {
       if (!lines[i].startsWith(diagnostic)) invalid();
-      if (!lines[i].startsWith(`${diagnostic}type:`)) continue;
+      if (!lines[i].startsWith(`${diagnostic}type:`)) {
+        if (!failedResult) invalid();
+        continue;
+      }
       if (kind) invalid();
       kind = /^type: '(test|suite)'$/.exec(lines[i].slice(diagnostic.length))?.[1];
       if (!kind) invalid();

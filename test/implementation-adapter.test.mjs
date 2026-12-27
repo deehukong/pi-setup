@@ -80,6 +80,67 @@ test('verifiedChild rejects reuse, model substitution, contract drift and unprov
   }
 });
 
+test('verifiedChild requires exactly one clean closure for the designated runner ID', async t => {
+  const unrelatedId = '00000000-0000-0000-0000-000000000001';
+  const facts = terminalEvidence();
+  facts.childProof.instances.unshift({...facts.childProof.instances[0], processInstanceId:unrelatedId, exitCode:1});
+  facts.proof.children[0] = structuredClone(facts.childProof);
+  assert.equal(verifiedChild(facts), facts.status.workflow.value);
+
+  for (const [name, corrupt] of [
+    ['contradictory duplicate', p => p.instances.push({...p.instances[0], exitCode:1})],
+    ['identical duplicate', p => p.instances.push({...p.instances[0]})],
+    ['duplicate with a conflicting role', p => p.instances.push({...p.instances[0], kind:'helper'})],
+    ['wrong runner ID', p => { p.instances[0].processInstanceId = unrelatedId; }],
+    ['missing runner', p => { p.instances = []; }],
+    ['wrong runner role', p => { p.instances[0].kind = 'helper'; }],
+    ['invalid runner timestamp', p => { p.instances[0].closeObservedAt = '1'; }],
+    ['missing runner timestamp', p => { delete p.instances[0].closeObservedAt; }],
+    ['unclean runner exit', p => { p.instances[0].exitCode = 1; }],
+    ['runner terminated by a signal', p => { p.instances[0].signal = 'SIGTERM'; }],
+    ['missing runner signal', p => { delete p.instances[0].signal; }]
+  ]) await t.test(name, () => {
+    const data = terminalEvidence();
+    corrupt(data.childProof);
+    data.proof.children[0] = structuredClone(data.childProof);
+    assert.throws(() => verifiedChild(data), /process-terminal proof/);
+  });
+});
+
+test('verifiedChild rejects malformed and ambiguous process inventories', async t => {
+  const writer = {kind:'pi-writer', processInstanceId:'writer:0:1', attempt:0, closeObservedAt:1, exitCode:null,
+    signal:'SIGTERM', processTree:{state:'observed', mechanism:'posix-process-group', processGroupId:42, verifiedAt:1}};
+  const facts = terminalEvidence();
+  facts.childProof.instances.push(writer, {...writer, processInstanceId:'writer:0:2', attempt:1, exitCode:0, signal:null,
+    processTree:{state:'observed', mechanism:'windows-taskkill', pid:43, verifiedAt:1}});
+  facts.proof.children[0] = structuredClone(facts.childProof);
+  assert.equal(verifiedChild(facts), facts.status.workflow.value);
+
+  for (const [name, corrupt] of [
+    ['null record', instances => instances.unshift(null)],
+    ['primitive record', instances => instances.push('writer:0:1')],
+    ['array record', instances => instances.push([])],
+    ['sparse inventory', instances => { instances.length++; }],
+    ['missing identity', instances => { const record = {...writer}; delete record.processInstanceId; instances.push(record); }],
+    ['empty identity', instances => instances.push({...writer, processInstanceId:''})],
+    ['non-string identity', instances => instances.push({...writer, processInstanceId:1})],
+    ['unknown process role', instances => instances.push({...writer, kind:'helper'})],
+    ['malformed timestamp', instances => instances.push({...writer, closeObservedAt:NaN})],
+    ['malformed exit code', instances => instances.push({...writer, exitCode:'0'})],
+    ['malformed signal', instances => instances.push({...writer, signal:1})],
+    ['malformed writer attempt', instances => instances.push({...writer, attempt:-1})],
+    ['missing writer process tree', instances => { const record = {...writer}; delete record.processTree; instances.push(record); }],
+    ['malformed writer process tree', instances => instances.push({...writer, processTree:{...writer.processTree, processGroupId:0}})],
+    ['unobserved writer process tree', instances => instances.push({...writer, processTree:{state:'unknown', reason:'verification-failed'}})],
+    ['duplicate unrelated identity', instances => instances.push(writer, {...writer, attempt:1})]
+  ]) await t.test(name, () => {
+    const data = terminalEvidence();
+    corrupt(data.childProof.instances);
+    data.proof.children[0] = structuredClone(data.childProof);
+    assert.throws(() => verifiedChild(data), /process-terminal proof/);
+  });
+});
+
 test('workflowRpc removes its reply listener on invalid reply and abort', async () => {
   const bus = new EventEmitter();
   const pi = {events:{on(topic, handler) { bus.on(topic, handler); return () => bus.off(topic, handler); },

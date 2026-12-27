@@ -72,6 +72,23 @@ export function correlateWorkflow({launch, completion, targeted, status, receipt
     'Inconsistent terminal workflow evidence');
 }
 
+function isRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isObservedProcessClosure(instance) {
+  if (!isRecord(instance) || typeof instance.processInstanceId !== 'string' || !instance.processInstanceId.trim() ||
+      !Number.isSafeInteger(instance.closeObservedAt) || (instance.exitCode !== null && !Number.isSafeInteger(instance.exitCode)) ||
+      (instance.signal !== null && (typeof instance.signal !== 'string' || !instance.signal))) return false;
+  if (instance.kind === 'runner') return instance.attempt === undefined;
+  if (instance.kind !== 'pi-writer' || !Number.isSafeInteger(instance.attempt) || instance.attempt < 0) return false;
+  const tree = instance.processTree;
+  if (!isRecord(tree) || tree.state !== 'observed' || !Number.isSafeInteger(tree.verifiedAt)) return false;
+  const pid = tree.mechanism === 'posix-process-group' ? tree.processGroupId :
+    tree.mechanism === 'windows-taskkill' ? tree.pid : undefined;
+  return Number.isSafeInteger(pid) && pid > 0;
+}
+
 export function verifiedChild({status, completion, receipt, proof, child, childProof, spec, launchContractDigest, model}) {
   const {key, agent} = spec;
   const value = status.workflow?.value;
@@ -106,12 +123,18 @@ export function verifiedChild({status, completion, receipt, proof, child, childP
     /^[0-9a-f]{64}$/.test(launchContractDigest) && child.launchContractDigest === launchContractDigest &&
     childStep.launchContractDigest === launchContractDigest && equal(childStep.resolvedModel, model),
     'Unexpected child contract or typed output');
+  const terminalError = 'No exact observed workflow process-terminal proof';
   requireEvidence(proof?.version === 1 && proof.kind === 'workflow' && proof.runId === status.runId &&
     proof.dispatchClosed === true && proof.state === 'observed' && proof.children?.length === 1 &&
     process?.version === 1 && process.runId === runId && process.state === 'observed' && equal(process, childProof) &&
-    isRunId(process.runnerProcessInstanceId) && Number.isSafeInteger(process.observedAt) &&
-    process.instances?.some(instance => instance.kind === 'runner' && Number.isSafeInteger(instance.closeObservedAt) &&
-      instance.processInstanceId === process.runnerProcessInstanceId && instance.exitCode === 0 && instance.signal === null),
-    'No exact observed workflow process-terminal proof');
+    isRunId(process.runnerProcessInstanceId) && Number.isSafeInteger(process.observedAt) && Array.isArray(process.instances),
+    terminalError);
+  const closuresById = new Map();
+  for (const instance of process.instances) {
+    requireEvidence(isObservedProcessClosure(instance) && !closuresById.has(instance.processInstanceId), terminalError);
+    closuresById.set(instance.processInstanceId, instance);
+  }
+  const runner = closuresById.get(process.runnerProcessInstanceId);
+  requireEvidence(runner?.kind === 'runner' && runner.exitCode === 0 && runner.signal === null, terminalError);
   return value;
 }

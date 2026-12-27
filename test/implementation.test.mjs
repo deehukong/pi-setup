@@ -265,8 +265,11 @@ test('native nested TAP uses a top-level plan beside test and suite totals',asyn
     describe('outer',()=>describe('inner',()=>{it('one # TODO is a literal label',()=>{});it('two',()=>{});}));
     describe('empty A',()=>{});describe('empty B',()=>{});`);
   assert.deepEqual(await check(cwd),{total:2,passed:2,failed:0});
-  write('unit.test.cjs',`const {describe,it}=require('node:test');
-    describe('outer',()=>describe('inner',()=>{it('one',()=>{throw Error('failed');});it('two',()=>{});}));`);
+  write('unit.test.cjs',`const {describe,it}=require('node:test');const assert=require('node:assert/strict');
+    describe('outer',()=>describe('inner',()=>{
+      it('one',()=>assert.deepEqual({text:'before\\nnot ok 1 - literal # TODO\\n1..99'},{text:'after'}));
+      it('two',()=>{});
+    }));`);
   assert.deepEqual(await check(cwd),{total:2,passed:1,failed:1});
 });
 
@@ -317,6 +320,35 @@ test('actual TAP records cannot contradict a clean summary, even in nested suite
     ['missing result end marker',nested.replace('      ...\n','')],
     ['contradictory nested failure',nested.replace('ok 1 - child','not ok 1 - child')]
   ]) assert.throws(()=>testEvidence({status:0,stdout}),name);
+});
+
+test('successful Node TAP diagnostics allow only a framed duration and type at every nesting',async t=>{
+  for (const [name,diagnostic] of [
+    ['missing duration',d=>d.replace('  duration_ms: 1\n','')],
+    ['duplicate duration',d=>d.replace('  duration_ms: 1\n','  duration_ms: 1\n  duration_ms: 1\n')],
+    ...['NaN','Infinity','9'.repeat(310),'invalid','1.2.3','-1','1 # TODO'].map(value=>
+      [`invalid duration ${value.slice(0,12)}`,d=>d.replace('duration_ms: 1',`duration_ms: ${value}`)]),
+    ['failure metadata',d=>d.replace('  ...',"  failureType: 'testCodeFailure'\n  error: 'failed'\n  ...")],
+    ['unknown field',d=>d.replace('  ...','  extra: 1\n  ...')],
+    ['nested failure and plan',d=>d.replace('  ...',`${tapResult('not ok 1 - hidden # TODO','test','    ')}    1..1\n  ...`)],
+    ['contradictory plan',d=>d.replace('  ...','    1..99\n  ...')],
+    ['hidden directive',d=>d.replace('  ...','    # SKIP hidden\n  ...')],
+    ['missing type',d=>d.replace(/  type:.*\n/,'')],
+    ['invalid type',d=>d.replace(/type: '[^']+'/,'type: test')],
+    ['duplicate type',d=>d.replace('  ...',"  type: 'test'\n  ...")],
+    ['malformed start marker',d=>d.replace('  ---','  --- extra')],
+    ['malformed end marker',d=>d.replace('  ...','   ...')]
+  ]) await t.test(name,()=>{
+    for (const [level,type] of [[0,'test'],[0,'suite'],[1,'test']]) {
+      const indent = '    '.repeat(level);
+      const valid = tapResult('ok 1 - sample',type);
+      const malformed = diagnostic(valid).replace(/^./gm,first=>indent+first);
+      const body = level ? `${malformed}    1..1\n${tapResult('ok 1 - parent','suite')}` :
+        type==='suite' ? `${tapResult('ok 1 - child','test','    ')}    1..1\n${malformed}` : malformed;
+      const stdout = `TAP version 13\n${body}${tapSummary({suites:Number(level>0 || type==='suite')})}`;
+      assert.throws(()=>testEvidence({status:0,stdout}),/Invalid Node TAP result or plan/,`${type} at level ${level}`);
+    }
+  });
 });
 
 test('timeout, interruption, prose, missing and empty test evidence never pass',()=>{
