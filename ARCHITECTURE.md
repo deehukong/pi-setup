@@ -81,6 +81,10 @@ final checks + unchanged reviewed revision → report; otherwise block or reveri
 - Raw workflow scripts lack arbitrary filesystem, shell and `runs.host` authority. Prefer supported gates. If necessary use a small trusted adapter via `pi-subagents/workflow-resources` or the documented v1 event-bus API. Bind fixed commands to approved checks; never interpolate task text into shell commands. Validate actual resolved agents and capabilities before starting.
 - Record blocked work honestly. No automatic commit, push, merge or deployment. These guarantees apply to managed workflows, not unrelated interactive sessions. Use CI or branch protection where repository-wide enforcement is needed.
 
+### M4 implementation boundary
+
+The explicit `-e` entrypoint registers a single-use named workflow per child stage, using the upstream v1 event bus, capability ceilings, preflight, workflow receipts and process-terminal proofs. The normal package manifest deliberately does not autoload it. Upstream typed command gates cannot coexist with child `outputSchema`, ordinary verification can be cached, and `runs.host` provides no process-terminal proof on the pinned version. The trusted parent therefore runs a fixed Node check directly with no shell and controls the transition between native workflows. This is not a new child runtime. No launch, stale artifact, model statement or unknown proof counts as a pass. See [M4 evidence](docs/m4-verification.md).
+
 ## Knowledge lifecycle
 
 Capture reusable lessons as proposals. Remove identifying project details, check for duplicates, document scope, alternatives, evidence and last verification, and require human review. Never harvest sessions automatically. New projects own their seeded documents immediately; later sync must not rewrite them.

@@ -2,7 +2,7 @@
 
 A personal, portable development environment built on upstream [Pi](https://pi.dev) and [pi-subagents](https://github.com/nicobailon/pi-subagents). Previously `pi-model-tiers`; existing clones can [update their remote](docs/migration.md#existing-clones) without recloning.
 
-**M3 adds portable prompts and skills** to resumable bootstrap, static and fresh-runtime diagnostics, and the original tier CLI. [model-tiers.json](model-tiers.json) controls startup and role models, thinking levels and context limits. Managed workflows and upgrades are not included.
+**M4 adds an opt-in managed implementation command** for Node test projects. Bootstrap, diagnostics, portable prompts and skills, and the original tier CLI remain available. [model-tiers.json](model-tiers.json) controls startup and role models, thinking levels and context limits. Managed milestones and upgrades are not included.
 
 [Architecture](ARCHITECTURE.md) · [Decisions](DECISIONS.md) · [Baseline and gaps](docs/baseline.md) · [Migration](docs/migration.md) · [Milestones](MILESTONES.md) · [Agent instructions](AGENTS.md)
 
@@ -51,6 +51,26 @@ These are **instructions, not executable gates**. They do not grant permission t
 **Upgrading a registered checkout?** Review the changes before reloading: Pi reads local packages directly. Run `node bin/pi-setup.mjs bootstrap --dry-run` first. M3 changes the verification fingerprint, so even an existing M2 installation can report pending. An overlapping conventional user prompt or skill blocks bootstrap, even if identical. Do not delete it or use `--adopt` to resolve the conflict. Follow [resource migration](docs/migration.md#portable-resource-migration). A previously seeded user Planner can continue to shadow the package with a warning.
 
 `npm run doctor -- --runtime` checks the four effective commands against the checkout in a fresh **user** session. A trusted project's overrides can still win inside that project. Check the actual session separately before relying on the commands. See [M3 verification](docs/m3-verification.md).
+
+## Managed implementation (M4)
+
+**Not approved for use.** [Final review found two cases](docs/m4-verification.md#final-review-blocked) where contradictory evidence can be accepted. Use only isolated fixtures until corrected.
+
+`/implement` is still a prompt. **`/pi-implement` is a separate, explicitly loaded extension**, not enabled by bootstrap. Use it only for a trusted Git project whose approved suite is exactly `node --test --test-reporter=tap`. Review the extension and project first: tests run code from the working tree with your privileges, and child and parent turns can incur charges. Use an isolated environment when needed. Keep secrets out of the requirements and changes: the Reviewer and its model provider receive changed text, which may be retained upstream.
+
+Start a fresh, dedicated Pi session at the project's canonical Git root with the pinned user installation and a persisted session. Use the actual checkout path and the same agent directory as bootstrap:
+
+```sh
+pi -e /absolute/path/to/pi-setup/extensions/implementation.ts
+```
+
+```text
+/pi-implement empty-input-1 Reject empty input and add a regression test
+```
+
+Review the proposed task, directory, revision, tests and disclosure notice before confirming. A task ID is single-use per project in this installation (1–64 lowercase letters, digits, `_` or `-`, starting with a letter or digit). Start with a reviewed working tree and close other writers. After tests pass, the fresh built-in Reviewer receives bounded host-generated evidence of the supported effective changes against HEAD, including existing staged/unstaged changes and nonignored new files. Unsupported or oversized change evidence blocks the run rather than truncating it. The command tests again after approval and allows two correction rounds total. It never automatically stages, commits, pushes or deploys. Any later change needs new verification.
+
+**Blocked?** Keep the diff. An uncertain dispatch leaves an `active` claim and blocks parent tool calls and additional managed requests in the dedicated session. Close that session and reconcile native lifecycle evidence with the operator, including the private task record under `<target>/pi-setup/implementation/`. Do not delete the claim, reuse an ID, or start another writer to work around it. M4 does not automatically resume interrupted tasks. See [verification, supported inputs and recovery](docs/m4-verification.md).
 
 ## Change a tier
 

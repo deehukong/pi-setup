@@ -1,0 +1,117 @@
+import {randomUUID} from 'node:crypto';
+import {closeSync, constants, fstatSync, openSync, readFileSync, realpathSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {isAbsolute, join, sep} from 'node:path';
+import {isDeepStrictEqual as equal} from 'node:util';
+
+export function requireEvidence(ok, label) {
+  if (!ok) throw new Error(label);
+}
+
+export function workflowRpc(pi, method, params = {}, {signal, requestId = randomUUID(), timeout = 10000, beforeEmit} = {}) {
+  return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
+    const finish = (error, reply) => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
+      unsubscribe();
+      if (error) reject(error);
+      else resolve(reply);
+    };
+    const abort = () => finish(new Error(`Interrupted pi-subagents ${method}`));
+    const unsubscribe = pi.events.on(`subagents:rpc:v1:reply:${requestId}`, reply => {
+      if (reply?.version !== 1 || reply.requestId !== requestId || typeof reply.success !== 'boolean') {
+        finish(new Error(`Invalid pi-subagents ${method} reply`));
+      } else finish(null, reply);
+    });
+    const timer = setTimeout(() => finish(new Error(`No pi-subagents ${method} reply`)), timeout);
+    signal?.addEventListener('abort', abort, {once:true});
+    try {
+      signal?.throwIfAborted();
+      beforeEmit?.();
+      pi.events.emit('subagents:rpc:v1:request', {version:1, requestId, method, params});
+    } catch (error) { finish(error); }
+  });
+}
+
+export const isRunId = value => typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value);
+
+// Read only the documented run artifacts, under the system temp root. Reject
+// redirected directories or files rather than following an artifact pointer.
+export function readWorkflowArtifact(dir, id, file) {
+  requireEvidence(isRunId(id) && typeof dir === 'string' && isAbsolute(dir), 'Invalid workflow artifact identity');
+  const path = realpathSync.native(dir);
+  requireEvidence(path === dir && path.startsWith(realpathSync.native(tmpdir()) + sep) && path.endsWith(sep + id),
+    'Unexpected workflow artifact location');
+  requireEvidence(['status.json', 'workflow-receipt.json', 'process-terminal.json'].includes(file), 'Unknown workflow artifact');
+  const fd = openSync(join(path, file), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const info = fstatSync(fd);
+    requireEvidence(info.isFile() && info.nlink === 1 && info.size <= 16 * 1024 * 1024, 'Invalid workflow artifact file');
+    const text = readFileSync(fd, 'utf8');
+    try { return JSON.parse(text); }
+    catch { throw new Error('Invalid workflow artifact JSON'); }
+  } finally { closeSync(fd); }
+}
+
+export function correlateWorkflow({launch, completion, targeted, status, receipt, sessionFile, cwd}) {
+  const {runId, asyncDir, toolCallId, workflow} = launch.data.details;
+  const details = targeted.data?.details;
+  const receiptPath = join(asyncDir, 'workflow-receipt.json');
+  const state = status.state;
+  requireEvidence(targeted.success && [completion.runId, status.runId, details?.runId, receipt.workflowRunId].every(id => id === runId) &&
+    toolCallId === `rpc-spawn-${launch.requestId}` && [completion.toolCallId, status.toolCallId, details?.toolCallId,
+      receipt.workflowChildren?.parentToolCallId].every(id => id === toolCallId), 'Uncorrelated workflow run');
+  requireEvidence(status.cwd === cwd && status.sessionId === sessionFile && completion.sessionId === sessionFile &&
+    [completion.workflowReceipt?.path, status.workflowReceiptPath, details.workflowReceiptPath].every(path => path === receiptPath),
+    'Uncorrelated workflow receipt location');
+  requireEvidence(receipt.version === 1 && equal(completion.workflowReceipt.receipt, receipt) &&
+    completion.state === state && receipt.state === state && completion.success === (state === 'complete') &&
+    receipt.workflowChildren?.inventoryComplete === true && receipt.workflowChildren.workflowRunId === runId &&
+    [status.workflow?.resource, completion.workflow?.resource, receipt.resource].every(resource => equal(resource, workflow?.resource)),
+    'Inconsistent terminal workflow evidence');
+}
+
+export function verifiedChild({status, completion, receipt, proof, child, childProof, spec, launchContractDigest, model}) {
+  const {key, agent} = spec;
+  const value = status.workflow?.value;
+  const runId = value?.runId;
+  const entry = receipt.entries?.[key];
+  const [summary] = receipt.workflowChildren?.children ?? [];
+  const [result] = completion.results ?? [];
+  const [step] = status.steps ?? [];
+  const [childStep] = child.steps ?? [];
+  const [process] = proof?.children ?? [];
+  requireEvidence(status.state === 'complete' && receipt.workflowChildren.workflowState === 'completed' &&
+    !status.workflow.failureKind && !status.workflow.reusedFrom && !status.workflow.stopCause && !status.workflow.resumeOrigin &&
+    !receipt.hostSteps?.length && Object.keys(receipt.entries).length === 1 &&
+    [status.steps, receipt.workflowChildren.children, completion.results, child.steps].every(rows => rows?.length === 1),
+    'Unexpected workflow terminal inventory');
+  const trace = status.workflow.trace;
+  requireEvidence(trace?.length === 2 && trace.every(row => row.operation === 'run' && row.key === key && row.agent === agent && !row.reused) &&
+    trace[0].state === 'started' && trace[1].state === 'completed' && trace[1].runId === runId &&
+    [value, entry, summary, result, step, childStep].every(row => row?.agent === agent) && isRunId(runId) &&
+    [entry.latestRunId, summary.runId, result.runId, step.runId, child.runId].every(id => id === runId) &&
+    [entry.key, summary.childId, result.workflowKey, step.workflowKey, child.workflowKey].every(id => id === key) &&
+    equal(entry.continuation?.runIds, [runId]) && child.parentWorkflowRunId === status.runId &&
+    child.cwd === status.cwd && child.state === 'complete' && step.async === true && !step.reused &&
+    summary.state === 'completed' && result.status === 'completed' && result.success === true &&
+    value.asyncDir === result.asyncDir && !child.revivedFrom && (child.pendingAppends ?? 0) === 0,
+    'Uncorrelated or reused workflow child');
+  requireEvidence(value.key === key && value.ok === true && !value.reused && !value.state && !value.interrupted &&
+    !value.detached && !value.stopped && !value.error && !value.terminalOutcome &&
+    [value.requestedContext, value.resolvedContext, entry.requestedContext, entry.resolvedContext, childStep.context].every(context => context === 'fresh') &&
+    value.structuredOutput && typeof value.structuredOutput === 'object' && !Array.isArray(value.structuredOutput) &&
+    equal(value.structuredOutput, result.structuredOutput) && equal(value.structuredOutput, childStep.structuredOutput) &&
+    /^[0-9a-f]{64}$/.test(launchContractDigest) && child.launchContractDigest === launchContractDigest &&
+    childStep.launchContractDigest === launchContractDigest && equal(childStep.resolvedModel, model),
+    'Unexpected child contract or typed output');
+  requireEvidence(proof?.version === 1 && proof.kind === 'workflow' && proof.runId === status.runId &&
+    proof.dispatchClosed === true && proof.state === 'observed' && proof.children?.length === 1 &&
+    process?.version === 1 && process.runId === runId && process.state === 'observed' && equal(process, childProof) &&
+    isRunId(process.runnerProcessInstanceId) && Number.isSafeInteger(process.observedAt) &&
+    process.instances?.some(instance => instance.kind === 'runner' && Number.isSafeInteger(instance.closeObservedAt) &&
+      instance.processInstanceId === process.runnerProcessInstanceId && instance.exitCode === 0 && instance.signal === null),
+    'No exact observed workflow process-terminal proof');
+  return value;
+}
