@@ -2,7 +2,7 @@
 
 A personal, portable development environment built on upstream [Pi](https://pi.dev) and [pi-subagents](https://github.com/nicobailon/pi-subagents). Previously `pi-model-tiers`; existing clones can [update their remote](docs/migration.md#existing-clones) without recloning.
 
-**M5 adds serial, resumable milestones** to the opt-in managed implementation command for Node test projects. Bootstrap, diagnostics, portable prompts and skills, and the original tier CLI remain available. [model-tiers.json](model-tiers.json) controls startup and role models, thinking levels and context limits. Automatic upgrades are not included.
+**M6 adds [an on-demand knowledge index](knowledge/README.md) and [create-only project initialization](#initialize-a-project)**. Bootstrap, diagnostics, portable resources, opt-in managed Node workflows and the original tier CLI remain available. [model-tiers.json](model-tiers.json) controls startup and role models, thinking levels and context limits. Automatic upgrades are not included.
 
 [Architecture](ARCHITECTURE.md) · [Decisions](DECISIONS.md) · [Baseline and gaps](docs/baseline.md) · [Migration](docs/migration.md) · [Milestones](MILESTONES.md) · [Agent instructions](AGENTS.md)
 
@@ -51,6 +51,28 @@ These are **instructions, not executable gates**. They do not grant permission t
 **Upgrading a registered checkout?** Review the changes before reloading: Pi reads local packages directly. Run `node bin/pi-setup.mjs bootstrap --dry-run` first. M3 changes the verification fingerprint, so even an existing M2 installation can report pending. An overlapping conventional user prompt or skill blocks bootstrap, even if identical. Do not delete it or use `--adopt` to resolve the conflict. Follow [resource migration](docs/migration.md#portable-resource-migration). A previously seeded user Planner can continue to shadow the package with a warning.
 
 `npm run doctor -- --runtime` checks the four effective commands against the checkout in a fresh **user** session. A trusted project's overrides can still win inside that project. Check the actual session separately before relying on the commands. See [M3 verification](docs/m3-verification.md).
+
+## Initialize a project
+
+Use Node from the Pi Setup checkout. Select an **existing project directory** explicitly. No Pi installation, Git repository, login or network access is needed. Inspect the [five templates](templates/project) and start with a preview:
+
+```sh
+node bin/pi-setup.mjs init-project --project "/absolute/path/to/my project" --dry-run
+```
+
+Check the printed directory and `Create`, `Preserve` and `Skip` lines. Omitting `--dry-run` still only previews, even in a terminal. Exit **1** means documents are missing, **0** means nothing is pending or creation succeeded, **2** means an error or conflict. Only after reviewing the target and templates:
+
+```sh
+node bin/pi-setup.mjs init-project --project "/absolute/path/to/my project" --apply
+```
+
+The command creates only missing `AGENTS.md`, `REQUIREMENTS.md`, `ARCHITECTURE.md`, `DECISIONS.md` and `EXECUTION.md`. It does not read existing document contents. If alternative instructions such as `CLAUDE.md` or `AGENTS.override.md` are present, it skips a missing `AGENTS.md` instead of changing instruction precedence. Case aliases of seed names and unsafe links block initialization. **Pi can load project instructions in this directory and its descendants without a trust prompt.** Never select a home, shared parent, agent profile or global configuration directory. Not all custom profiles are identifiable.
+
+These documents belong to the project immediately. Customize them there. Repeating the command does not update existing files; an explicit later `--apply` can recreate a deleted file. Tier sync does neither. `EXECUTION.md` is not a managed milestone plan. If interrupted, preserve completed files and review [initialization recovery](docs/m6-verification.md#recovery) before retrying.
+
+## Reusable knowledge
+
+Open the [knowledge and skills index](knowledge/README.md) when needed. It links existing practices and skills, not project records. Propose sanitized additions privately and obtain explicit human approval of the exact text before inclusion. Neither bootstrap nor initialization collects project content or session history.
 
 ## Managed implementation (M4)
 
@@ -144,4 +166,4 @@ node apply-tiers.mjs --agent-dir "$HOME/.pi/agent" --apply
 
 ## Tests
 
-Run `npm test` for isolated synthetic cases. See [M3 verification](docs/m3-verification.md) for resource precedence tests and [M5 verification](docs/m5-verification.md) for the separate offline smokes with pinned upstream packages.
+Run `npm test` for isolated synthetic cases. See [M3 verification](docs/m3-verification.md) for resource precedence tests, [M5 verification](docs/m5-verification.md) for the separate offline smokes and [M6 verification](docs/m6-verification.md) for initialization and sync isolation.

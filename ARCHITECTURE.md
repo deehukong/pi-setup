@@ -60,7 +60,7 @@ The target is determined by `--agent-dir`, then `PI_CODING_AGENT_DIR`, then `~/.
 | `rollback` | Recover managed local state from a verified transaction without overwriting later edits |
 | `init-project` | Preview and seed missing project-owned files without taking ownership of them |
 
-M1 delivered tier `sync`; M2 adds `bootstrap` and `doctor` (opt in with `--runtime` to load trusted extensions). `npm run check` remains a catalog-aware tier check. `--recover` is limited to an interrupted tier transaction, not general rollback.
+M1 delivered tier `sync`; M2 adds `bootstrap` and `doctor` (opt in with `--runtime` to load trusted extensions). M6 adds static `init-project --project DIR` (preview unless `--apply` is explicit). `npm run check` remains a catalog-aware tier check. `--recover` is limited to an interrupted tier transaction, not general rollback.
 
 ## Executable workflow contract
 
@@ -93,4 +93,6 @@ Each attempt has a private intent record before Worker dispatch. A linked sequen
 
 ## Knowledge lifecycle
 
-Capture reusable lessons as proposals. Remove identifying project details, check for duplicates, document scope, alternatives, evidence and last verification, and require human review. Never harvest sessions automatically. New projects own their seeded documents immediately; later sync must not rewrite them.
+The [on-demand Markdown index](knowledge/README.md) links existing guidance and native skills. Capture reusable lessons as private proposals. Remove identifying project details, check for duplicates, document scope, alternatives, evidence and last verification, and require explicit human approval of the sanitized text. Never harvest sessions automatically.
+
+The [initializer](docs/m6-verification.md) runs independently of bootstrap, resource loading and tier ownership. It checks a fixed five-file allowlist and creates missing documents one at a time without replacing existing files. New projects own their seeded documents immediately; later sync must not rewrite them. The template `AGENTS.md` is separate from this checkout's own instructions.

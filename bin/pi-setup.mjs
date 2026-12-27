@@ -2,12 +2,10 @@ import {homedir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {createInterface} from 'node:readline/promises';
 import {parseArgs} from 'node:util';
-import {checkout,pins,plan,prepare,verify} from '../lib/bootstrap.mjs';
 import {parseObject} from '../lib/json.mjs';
-import {portableCommands} from '../lib/resources.mjs';
 import {readUtf8,targetDirectory} from '../lib/transactions.mjs';
 
-function report({dir,adopt}, {pi,packages,tierPlan,guard}) {
+function report({dir,adopt}, {pi,packages,tierPlan,guard}, {checkout,pins,portableCommands}) {
   console.log(`Target: ${dir}\nCheckout: ${checkout}`);
   console.log(`Platform: ${process.platform}/${process.arch}; Node ${process.versions.node}; Git found`);
   console.log(`Pi ${pins.pi.version}: ${pi ? `found ${pi} (version unverified)` : 'missing; install in target/pi-setup/runtime'}`);
@@ -27,28 +25,49 @@ function report({dir,adopt}, {pi,packages,tierPlan,guard}) {
 }
 
 async function main() {
-  const {positionals,values} = parseArgs({allowPositionals:true,options:{
+  const {positionals,values,tokens} = parseArgs({allowPositionals:true,tokens:true,options:{
     'dry-run':{type:'boolean'},apply:{type:'boolean'},runtime:{type:'boolean'},adopt:{type:'boolean'},
-    config:{type:'string'},'agent-dir':{type:'string'},help:{type:'boolean',short:'h'}
+    config:{type:'string'},'agent-dir':{type:'string'},project:{type:'string'},help:{type:'boolean',short:'h'}
   }});
+  const [command] = positionals;
+  if (command !== 'init-project' && values.project !== undefined) throw new Error('--project is only supported by init-project');
+  if (command === 'init-project') {
+    const seen = new Set();
+    for (const {kind,name} of tokens) {
+      if (kind !== 'option') continue;
+      if (seen.has(name)) throw new Error(`Repeated option: --${name}`);
+      seen.add(name);
+    }
+    if (positionals.length !== 1 || [...seen].some(name => !['project','dry-run','apply','help'].includes(name)) ||
+        (values.apply && values['dry-run']) || (values.help && seen.size !== 1)) {
+      throw new Error('Incompatible init-project arguments; see --help');
+    }
+    if (!values.help) {
+      const {initProject} = await import('../lib/init-project.mjs');
+      return initProject(values.project,values.apply);
+    }
+  }
   if (values.help) {
     console.log(`npm run bootstrap -- [--dry-run | --apply] [--adopt] [--config FILE] [--agent-dir DIR]
 npm run doctor -- [--runtime] [--config FILE] [--agent-dir DIR]
-Exit: 0 matched, 1 pending, 2 conflict/error. --apply approves listed installations and tier changes.`);
+node bin/pi-setup.mjs init-project --project DIR [--dry-run | --apply]
+Exit: 0 matched, 1 pending, 2 conflict/error. --apply approves listed installations and tier changes.
+init-project previews by default; its --apply only seeds missing documents in an existing directory.`);
     return 0;
   }
-  const [command] = positionals;
-  if (positionals.length !== 1 || !['bootstrap','doctor'].includes(command)) throw new Error('Choose bootstrap or doctor');
+  if (positionals.length !== 1 || !['bootstrap','doctor'].includes(command)) throw new Error('Choose bootstrap, doctor or init-project');
   const doctor = command === 'doctor';
   if ((doctor && (values.apply || values.adopt || values['dry-run'])) || (!doctor && values.runtime) ||
       (values.apply && values['dry-run'])) throw new Error('Incompatible options; see --help');
   const target = values['agent-dir'] ?? process.env.PI_CODING_AGENT_DIR ?? join(homedir(),'.pi','agent');
   if (!target.trim() || values.config?.trim() === '') throw new Error('Directory and configuration paths cannot be empty');
+  const {checkout,pins,plan,prepare,verify} = await import('../lib/bootstrap.mjs');
+  const {portableCommands} = await import('../lib/resources.mjs');
   const dir = targetDirectory(target);
   const file = resolve(values.config ?? join(checkout,'model-tiers.json'));
   const params = {dir,tiers:parseObject(readUtf8(file),file),adopt:values.adopt};
   const initial = plan(params);
-  report(params,initial);
+  report(params,initial,{checkout,pins,portableCommands});
   const status = initial.pending ? 1 : 0;
   if (doctor) return values.runtime ? verify(params,initial,false) : status;
   if (values['dry-run']) return status;

@@ -1,6 +1,6 @@
 # Pi Setup delivery plan
 
-**M0–M2 are published. M2 remediation `fdea5af` supersedes the defective checkpoint `0433c6c`. M3 and M4 are committed locally. The [M4 fix](docs/m4-verification.md#post-checkpoint-remediation) `920361a` supersedes defective checkpoint `3f4afd7`. M5 is implemented locally for serial Node tasks; M6–M7 are planned.** The first complete portable environment is the M0–M3 target. Approve work one milestone at a time. Do not use the live Pi installation as a test fixture.
+**M0–M2 are published. M2 remediation `fdea5af` supersedes the defective checkpoint `0433c6c`. M3 and M4 are committed locally. The [M4 fix](docs/m4-verification.md#post-checkpoint-remediation) `920361a` supersedes defective checkpoint `3f4afd7`. M5 `04b8f0a` is committed locally for serial Node tasks. M6 is implemented locally; M7 is planned.** The first complete portable environment is the M0–M3 target. Approve work one milestone at a time. Do not use the live Pi installation as a test fixture.
 
 ## M0 — Repository foundation
 
@@ -53,8 +53,10 @@ See [M4 verification and limits](docs/m4-verification.md). Only the explicitly l
 
 ## M6 — Curated knowledge and project initialization
 
-- [ ] Index knowledge and reusable skills on demand. Require explicit human review of sanitized additions; no automatic ingestion of projects or conversations.
-- [ ] Preview and seed only missing templates into an explicitly selected project. Test a second invocation and confirm project edits are never overwritten by sync.
+- [x] Index knowledge and reusable skills on demand. Require explicit human review of sanitized additions; no automatic ingestion of projects or conversations.
+- [x] Preview and seed only missing templates into an explicitly selected project. Test a second invocation and confirm project edits are never overwritten by sync.
+
+See [M6 verification and recovery](docs/m6-verification.md). The [index](knowledge/README.md) references existing material only. No new knowledge proposal has been approved or imported.
 
 ## M7 — Controlled upgrades and hardening
 
