@@ -60,7 +60,7 @@ The target is determined by `--agent-dir`, then `PI_CODING_AGENT_DIR`, then `~/.
 | `rollback` | Recover managed local state from a verified transaction without overwriting later edits |
 | `init-project` | Preview and seed missing project-owned files without taking ownership of them |
 
-Only tier `sync` is delivered from this table in M1. `npm run check` remains a catalog-aware tier check. `--recover` is limited to an interrupted tier transaction, not general rollback.
+M1 delivered tier `sync`; M2 adds `bootstrap` and `doctor` (opt in with `--runtime` to load trusted extensions). `npm run check` remains a catalog-aware tier check. `--recover` is limited to an interrupted tier transaction, not general rollback.
 
 ## Executable workflow contract
 
@@ -73,6 +73,7 @@ approved scope → worker → required tests → fresh reviewer → final checks
 final checks + unchanged reviewed revision → report; otherwise block or reverify
 ```
 
+- Always delegate using `agentScope: "user"` with existing user-level or built-in agents. Never create temporary project-local definitions, switch scope or bypass confirmations to resolve a missing role. Block and diagnose instead.
 - One writer by default. At most two active child agents per managed workflow. Parallel writes need separate managed worktrees and established contracts. No recursive worker delegation.
 - A failed test cannot advance to review. Allow at most two correction rounds in total. Missing, skipped, interrupted, timed-out or malformed gate evidence blocks progress. Persist the attempt count across restarts.
 - Give the read-only reviewer requirements, actual diff and test evidence, not worker conclusions. Bind approval to a fingerprint of the effective change including relevant uncommitted and new files. Recheck after final tests and after integration. A changed revision invalidates approval.

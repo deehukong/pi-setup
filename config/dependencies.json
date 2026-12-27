@@ -1,0 +1,10 @@
+{
+  "platforms": ["darwin", "linux"],
+  "minimumNode": "22.19.0",
+  "pi": { "package": "@earendil-works/pi-coding-agent", "version": "1.12.0" },
+  "subagents": {
+    "package": "pi-subagents",
+    "version": "0.91.0",
+    "builtins": ["delegate", "evidence-auditor", "oracle", "researcher", "reviewer", "scout", "worker"]
+  }
+}

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {join, resolve} from 'node:path';
 import {syncTiers} from '../tiers.mjs';
 
 function fixture(t) {
@@ -87,6 +87,29 @@ test('declare a user Planner collision rather than replacing it', t => {
   assert.throws(() => run(), /planner/i);
   assert(!existsSync(join(dir,'settings.json')));
   assert.equal(readFileSync(join(dir,'agents/planner.md'),'utf8'), 'custom planner');
+});
+
+for (const change of [false,true]) test(`package mode preserves a deleted Planner seed ${change ? 'across a tier change' : 'on a no-op'}`, t => {
+  const {dir,run,tiers,get,set} = fixture(t);
+  const planner = join(dir,'agents/planner.md');
+  const receipt = 'pi-setup/ownership.json';
+  run();
+  assert(existsSync(planner));
+  const seeded = get(receipt);
+  assert.equal(seeded.plannerSeeded,true);
+  rmSync(planner);
+  set({...get(), packages:[resolve(import.meta.dirname,'..')]});
+  if (change) tiers.one.contextWindow++;
+  const result = run();
+  assert.deepEqual(result.files,change ? ['models.json'] : []);
+  assert.equal(result.receiptChanged,change);
+  if (!change) assert.deepEqual(get(receipt),seeded);
+  assert(!existsSync(planner));
+  const {packages,...standalone} = get();
+  set(standalone);
+  assert.throws(() => run(),/previously seeded planner is missing/);
+  assert.equal(get(receipt).plannerSeeded,true);
+  assert(!existsSync(planner));
 });
 
 for (const [path,name] of [['worker.md','worker'], ['nested/custom.md','planner']]) {

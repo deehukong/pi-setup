@@ -3,26 +3,15 @@ import {existsSync, readdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
 import {reconcile} from './lib/ownership.mjs';
+import {usesCheckout} from './lib/packages.mjs';
+import {parseObject} from './lib/json.mjs';
+export {parseObject};
 import {checkIdle, commit, readLocal, readUtf8, receipt, safeDirectory, targetDirectory} from './lib/transactions.mjs';
 
 const levels = new Set(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 function requireValid(condition, message) {
   if (!condition) throw new Error(message);
-}
-
-export function parseObject(text, file) {
-  let value;
-  let unsafe = false;
-  try {
-    value = JSON.parse(text, (_key, v) => {
-      if (typeof v === 'number' && (!Number.isFinite(v) || (Number.isInteger(v) && !Number.isSafeInteger(v)))) unsafe = true;
-      return v;
-    });
-  } catch { throw new Error(`Invalid JSON in ${file}`); }
-  requireValid(!unsafe, `Unsafe numeric value in ${file}; refusing to round it`);
-  requireValid(object(value), `Expected a JSON object in ${file}`);
-  return value;
 }
 
 // Build only the desired leaves. No Pi process or local settings are needed.
@@ -106,7 +95,12 @@ function checkAgentNames(root, roles, directory = root) {
   }
 }
 
-export function syncTiers({dir, tiers, catalog, apply=false, adopt=false, dryRun=false, onStep}) {
+export function userAgentCollisionCheck(dir, tiers) {
+  const {roles} = configure(tiers);
+  return () => checkAgentNames(join(dir,'agents'),roles);
+}
+
+export function syncTiers({dir, tiers, catalog, apply=false, adopt=false, dryRun=false, packagePlanned=false, onStep}) {
   requireValid(!(dryRun && apply), 'Cannot apply during dry run');
   const {roles, windows, desired} = configure(tiers);
   dir = targetDirectory(dir);
@@ -135,11 +129,13 @@ export function syncTiers({dir, tiers, catalog, apply=false, adopt=false, dryRun
     const file = 'agents/planner.md';
     const local = load(file);
     const template = readUtf8(join(import.meta.dirname,file));
-    if (local === undefined) {
+    const packaged = (dryRun && packagePlanned) || usesCheckout(current['settings.json'].packages,dir,import.meta.dirname);
+    if (packaged && local !== undefined) notices.push('User Planner shadows package Planner; preserved for explicit migration');
+    if (local === undefined && !packaged) {
       requireValid(!plannerSeeded, 'Conflict: previously seeded planner is missing');
       changes.set(file,template);
       plannerSeeded = true;
-    } else if (local !== template) {
+    } else if (local !== undefined && local !== template) {
       requireValid(plannerSeeded && agentName(local,'planner.md') === 'planner', 'Conflict: existing user planner differs from the template or changed roles');
       notices.push('Preserving locally customized planner');
     }

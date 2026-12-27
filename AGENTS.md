@@ -8,9 +8,13 @@ Read [ARCHITECTURE.md](ARCHITECTURE.md), [DECISIONS.md](DECISIONS.md), [MILESTON
 
 Prefer public Pi and pi-subagents features over custom code. Use role names rather than model IDs in prompts and workflows. Keep mandatory transitions executable and testable. Do not install this repository's `AGENTS.md` as global instructions. Keep project data, local state, and credentials outside this repository.
 
+## Delegation
+
+Always delegate using `agentScope: "user"`. Use existing user-level or built-in agents, including the Reviewer, Worker and Scout supplied by `pi-subagents`. Do not create temporary project-local definitions, symlink or copy bundled agents, switch to project scope, or disable trust confirmations. Carry this rule into workflow templates. If a required role is unavailable, report the blocked step and check the tool source in a fresh Pi session. Never count a self-review as an independent review.
+
 ## Configure a machine
 
-When the user asks you to set up Pi or apply these tiers:
+For a new setup, use `node bin/pi-setup.mjs bootstrap --dry-run` for static inspection. When installation is authorized, run `npm run bootstrap -- --apply`, pause for native `/login` if needed and repeat. Use `npm run doctor -- --runtime` for fresh user-scope verification. For an existing standalone tier installation:
 
 1. Check `node --version` (22.19.0+; prefer 24), `pi --version`, and `pi list`. If `pi-subagents` is missing, explain the dependency and get approval before running `pi install npm:pi-subagents@0.91.0`. Have the user run `/login` in Pi if needed. Never ask for credentials in chat.
 2. Inspect the repository's `model-tiers.json` and preview with `npm run sync -- --dry-run` from the repository root. This mode never calls Pi. Run `npm run check` separately for catalog validation. Verify the printed target: `--agent-dir` takes precedence over `PI_CODING_AGENT_DIR`, then `~/.pi/agent`. Keep the target outside the checkout.
@@ -21,7 +25,7 @@ When the user asks you to set up Pi or apply these tiers:
 ## Maintain the configuration
 
 - Treat the repository's `model-tiers.json` as the single source of truth. Do not hardcode model IDs, context windows, or role assignments in the CLI or agent prompts. Move roles between lists rather than duplicating them. Assign `supervisor` exactly once and use one context window per physical model.
-- `apply-tiers.mjs` handles CLI options and offline catalog discovery. `tiers.mjs` validates and plans settings. `lib/ownership.mjs` reconciles leaves and `lib/transactions.mjs` handles locks, backups and recovery. `agents/planner.md` is the read-only Planner template. Preserve existing local planners, unrelated settings, external CLI profiles, and overrides no longer listed in a tier.
+- `bin/pi-setup.mjs` handles bootstrap and doctor. `lib/runtime.mjs` handles offline catalog discovery and invokes `lib/probe.ts` for user-scope runtime preflight. `apply-tiers.mjs` handles standalone tier CLI options. `tiers.mjs` validates and plans settings. `lib/ownership.mjs` reconciles leaves and `lib/transactions.mjs` handles locks, backups and recovery. `agents/planner.md` is the read-only Planner template. Preserve existing local planners, unrelated settings, external CLI profiles, and overrides no longer listed in a tier.
 - Keep `--check` the default. Validate before writing, back up changed files, and make repeated applies a no-op. Preserve existing CLI flags, exit codes, and config formats unless a migration is requested. Document behavior changes in `README.md`.
 - Run `npm test` and `git diff --check` before handing off changes. Use temporary directories and synthetic catalogs for tests. Never test by applying to the user's live Pi directory, making paid model requests, or using real credentials.
 

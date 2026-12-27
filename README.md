@@ -2,39 +2,38 @@
 
 A personal, portable development environment built on upstream [Pi](https://pi.dev) and [pi-subagents](https://github.com/nicobailon/pi-subagents). Previously `pi-model-tiers`; existing clones can [update their remote](docs/migration.md#existing-clones) without recloning.
 
-**Available now (M1):** the dependency-free tier CLI sets the startup model, context windows and native agent assignments from [model-tiers.json](model-tiers.json). It seeds the read-only Planner, tracks owned settings and detects conflicts. `npm run sync -- --dry-run` previews tier changes without Pi. Bootstrap, doctor, upgrades, package migration and managed workflows are still planned.
+**Available in M2:** resumable bootstrap, static and fresh-runtime diagnostics, and the original tier CLI. [model-tiers.json](model-tiers.json) controls startup and role models, thinking levels and context limits. Portable prompt migration, managed workflows and upgrades are not included yet.
 
 [Architecture](ARCHITECTURE.md) · [Decisions](DECISIONS.md) · [Baseline and gaps](docs/baseline.md) · [Migration](docs/migration.md) · [Milestones](MILESTONES.md) · [Agent instructions](AGENTS.md)
 
 ## Use on another machine
 
-1. Use Git, Node.js 24 (minimum 22.19.0 for Pi 1.12.0) and [Pi](https://pi.dev). Start `pi`, run `/login` for the provider(s) you use, then exit Pi. For the baseline below, install `pi-subagents` only if it isn't installed already:
+On macOS or Linux, use Git, Node.js 24 (minimum 22.19.0) and npm. Clone with an account that can access this private repository. Review the checkout and close other Pi sessions before applying.
 
-   ```sh
-   pi install npm:pi-subagents@0.91.0
-   pi --list-models
-   ```
+```sh
+git clone https://github.com/deehukong/pi-setup.git
+cd pi-setup
+npm run bootstrap
+```
 
-2. Clone this repo using a GitHub account with access. Check that the models in `model-tiers.json` are available to you. Edit that file if needed.
+Review the target and plan. In a terminal bootstrap asks before applying; without a terminal it only previews. `npm run bootstrap -- --apply` explicitly approves installation, registration, tier changes and fresh verification. For a strictly static preview without even starting npm, run `node bin/pi-setup.mjs bootstrap --dry-run`.
 
-   ```sh
-   git clone https://github.com/deehukong/pi-setup.git
-   cd pi-setup
-   npm run sync -- --dry-run
-   npm run check
-   ```
+- Bootstrap uses Pi 1.12.0 on `PATH` if present and refuses incompatible versions. If absent, it installs the [tested pin](config/dependencies.json) under `<target>/pi-setup/runtime`, never globally. Use the printed executable or `<target>/pi-setup/runtime/node_modules/.bin/pi` to start that Pi. No shell files are changed. Bootstrap and standalone tier sync resolve relative and empty `PATH` entries from the directory you launched them in, even for subprocesses run outside the project. When an entry traverses a symlink followed by `..`, lookup and subprocesses use the actual directory. If the launch directory or a resolved `PATH` entry contains `:`, use absolute entries that do not require that resolution.
+- It registers `npm:pi-subagents@0.91.0` and this checkout via native Pi commands. Keep the checkout in place. Updates here can change what Pi loads. Review existing installations and [migration conflicts](docs/migration.md#machine-migration) before applying. Bootstrap rechecks for user-agent collisions before installation and after fresh runtime verification; a collision during an approved catalog or runtime recheck leaves verification pending.
+- If a model is unavailable, run the printed command, use **`/login` in Pi**, exit and rerun bootstrap. Never put credentials in this repo or a chat. Check the printed catalog command if already authenticated. The offline catalog excludes extension-only providers. No model is silently substituted.
+- Exit **0** means matched or completed for the requested checks, **1** means pending, **2** means conflict or error. The standalone tier CLI still treats unavailable models as errors. Repeat bootstrap to resume; it rechecks actual state and skips completed installation steps.
 
-   A check returning **1** means there are pending changes, not a failed installation. **2** means an error, such as an unavailable model. **0** means the files match. The CLI checks Pi's local catalog with `--offline --no-extensions --list-models`. It doesn't send prompts or validate provider quotas. Models supplied only by third-party extensions aren't visible.
+## Diagnostics and delegation
 
-3. Check the target and assignments. On a machine with existing settings, review [ownership and recovery](#ownership-and-recovery) before adopting any keys. Close running Pi sessions, then apply and verify:
+```sh
+npm run doctor                 # static; no Pi launch, no authentication check
+npm run doctor -- --runtime    # fresh Pi process; trusted extensions only
+npm run check                  # legacy catalog-aware tier check
+```
 
-   ```sh
-   npm run apply
-   npm run check
-   pi
-   ```
+`--runtime` checks the extension origin, active tool, doctor command, supervisor, context windows and effective child models and thinking using `pi-subagents/preflight`. It rejects shadowed built-in roles even when their model settings match. It launches no child and sends no model request. It runs outside any project, not in the calling session. Pi can initialize local files, and installed extensions execute with your privileges: offline mode is not a sandbox. Optional web access for Researcher and Evidence Auditor needs [separate setup](https://github.com/nicobailon/pi-subagents/blob/main/docs/agents.md#web-research-prerequisites); package presence does not establish child web access.
 
-   In Pi, use `/subagents-models` to inspect the active assignments. Resume keeps previous session selections; start a **new chat** to check the supervisor default. Web tools for `researcher` and `evidence-auditor` require [additional setup](https://github.com/nicobailon/pi-subagents/blob/main/docs/agents.md#web-research-prerequisites). This utility doesn't install extensions or configure external CLI agents.
+Always delegate with `agentScope: "user"`. Use the bundled Reviewer, Worker and Scout. Never create temporary project agents to fix discovery. If this check finds the built-ins but a running session lists only Planner, restart Pi with the same executable and target, start a new chat and check `/subagents-doctor` and `/subagents-models`. Check for an example `subagent` extension or a host with a different tool registry. Do not disable trust confirmations. See [M2 verification](docs/m2-verification.md).
 
 ## Change a tier
 
@@ -57,7 +56,7 @@ The target is `~/.pi/agent` unless `PI_CODING_AGENT_DIR` or `--agent-dir` select
 
 - `settings.json`: `defaultProvider`, `defaultModel`, the selected `modelThinkingLevels` entry, and `subagents.agentOverrides.<role>.{model,thinking}`.
 - `models.json`: `providers.<provider>.modelOverrides.<id>.contextWindow`.
-- `agents/planner.md`: installed only if `planner` is assigned and this file doesn't exist.
+- `agents/planner.md`: standalone sync seeds a missing assigned Planner once. Package mode resolves the checkout directly, does not seed another copy, and retains any prior seed history. If you deliberately delete the seeded Planner, leaving package mode reports the missing seed rather than recreating it. Review any warning that an existing user Planner takes precedence.
 
 **New vs. existing settings.** Newly written settings are tracked individually in `<target>/pi-setup/ownership.json`. Matching pre-existing settings stay unowned until explicitly adopted. This matters when migrating from M0: adopt the matching baseline *before* changing tiers. To review and then adopt matches (and apply any other pending changes):
 
@@ -83,4 +82,4 @@ node apply-tiers.mjs --agent-dir "$HOME/.pi/agent" --apply
 
 ## Tests
 
-Run `npm test`. Tests use temporary directories and a synthetic catalog, without signing in or invoking a model. Tested with Node 24, Pi 1.12.0 and pi-subagents 0.91.0.
+Run `npm test` for isolated synthetic cases. See [real upstream smoke instructions](docs/m2-verification.md) for the separate offline test with pinned packages.

@@ -1,21 +1,9 @@
-import { execFileSync } from 'node:child_process';
+import { availableModels } from './lib/runtime.mjs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { parseObject, syncTiers } from './tiers.mjs';
 import { readUtf8, recoverTiers } from './lib/transactions.mjs';
-
-function availableModels(dir) {
-  const table = execFileSync('pi', ['--agent-dir', dir, '--offline', '--no-extensions', '--list-models'], {
-    encoding: 'utf8', env: {...process.env, NO_COLOR: '1'}, stdio: ['ignore', 'pipe', 'ignore']
-  });
-  const models = new Set();
-  for (const row of table.trim().split('\n')) {
-    const [provider, id] = row.trim().split(/\s+/);
-    if (id && provider !== 'provider') models.add(`${provider}/${id}`);
-  }
-  return models;
-}
 
 function main() {
   const {values: opts} = parseArgs({options: {
