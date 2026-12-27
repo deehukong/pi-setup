@@ -85,6 +85,12 @@ final checks + unchanged reviewed revision → report; otherwise block or reveri
 
 The explicit `-e` entrypoint registers a single-use named workflow per child stage, using the upstream v1 event bus, capability ceilings, preflight, workflow receipts and process-terminal proofs. The normal package manifest deliberately does not autoload it. Upstream typed command gates cannot coexist with child `outputSchema`, ordinary verification can be cached, and `runs.host` provides no process-terminal proof on the pinned version. The trusted parent therefore runs a fixed Node check directly with no shell and controls the transition between native workflows. This is not a new child runtime. No launch, stale artifact, model statement or unknown proof counts as a pass. See [M4 evidence](docs/m4-verification.md).
 
+### M5 serial milestone boundary
+
+The same opt-in extension registers `/pi-milestone`. It verifies a committed ordered plan and runs only the next explicitly named and confirmed task. There is no queue, automatic continuation, parallel writer or new delegation runtime. M4 and M5 share the native launcher, session guards, project claim and executable attempt. M5 adds exact file ownership checks before tests and cumulative requirements for the fresh Reviewer. Changes integrate in the same checkout, without a merge. The final approval covers the combined working tree.
+
+Each attempt has a private intent record before Worker dispatch. A linked sequence of receipts and a separate tip preserve evidence and the two-correction budget across verified task boundaries. An unresolved dispatch is not resumable. The project owns its manifest and final ignored acceptance matrix; the private records bind the report digest. See [M5 evidence and limitations](docs/m5-verification.md).
+
 ## Knowledge lifecycle
 
 Capture reusable lessons as proposals. Remove identifying project details, check for duplicates, document scope, alternatives, evidence and last verification, and require human review. Never harvest sessions automatically. New projects own their seeded documents immediately; later sync must not rewrite them.

@@ -15,8 +15,9 @@ const gateReport = 'Synthetic gate review report\n\n```acceptance-report\n' + JS
 
 // OpenAI-compatible SSE, but only on loopback. Record only tool names and
 // fixture observations, not request bodies, prompts, or headers.
-export async function startMockProvider({managed = false, beforeReview = () => {}} = {}) {
+export async function startMockProvider({managed = false, milestone = false, beforeReview = () => {}} = {}) {
   const requests = [];
+  let reviews = 0;
   let parentRequests = 0;
   let lateParentRejected = false;
   let delayedParent;
@@ -57,6 +58,7 @@ export async function startMockProvider({managed = false, beforeReview = () => {
         const users = messages.filter(message => message.role === 'user');
         const task = JSON.stringify(users[0]?.content);
         const revision = managed ? /Review revision ([a-f0-9]{64})\./.exec(task)?.[1] : undefined;
+        const second = milestone && task.includes('FIXTURE:managed-second');
         const marker = managed ? (task.includes('FIXTURE:managed') &&
           (revision ? 'reviewer' : task.includes('Implement the requested change') ?
             (task.includes('FIXTURE:managed-lost')?'late-worker':task.includes('FIXTURE:managed-preflight')?'settings-worker':'worker') : undefined)) :
@@ -74,13 +76,18 @@ export async function startMockProvider({managed = false, beforeReview = () => {
         if (marker === 'worker' || marker === 'late-worker' || marker === 'settings-worker') {
           assert(inventory.includes('write') && inventory.includes('structured_output'));
           if (turn === 0) {
+            if (milestone) {
+              assert.equal(second, reviews === 2);
+              assert.equal(task.includes('FIXTURE:managed-first'), !second);
+              if (reviews === 1) assert.match(task, /Recheck the first fixture/);
+            }
             if (marker === 'late-worker') {
               assert(lateWorker, 'Late worker not armed');
               lateStarted = true;
               await lateWorker.promise;
             }
             delta = marker==='settings-worker' ? call('write', {path:'.pi/settings.json', content:syntheticSettingsMarker}) :
-              call('write', {path:marker==='late-worker'?'late-worker-write.txt':'worker-write.txt', content:'written by fixture worker'});
+              call('write', {path:marker==='late-worker'?'late-worker-write.txt':second?'z-second.txt':'worker-write.txt', content:'written by fixture worker'});
           }
           if (turn === 1) {
             assert.match(JSON.stringify(toolResults[0].content), /wrote/i);
@@ -95,20 +102,28 @@ export async function startMockProvider({managed = false, beforeReview = () => {
               if (managed) {
                 assert.match(task, /Host node --test: 1\/1 passed, no skips/);
                 const text = typeof users[0].content==='string' ? users[0].content : users[0].content.map(part=>part.text).join('\n');
-                const [change] = JSON.parse(text.slice(text.lastIndexOf('\n')+1));
+                const changes = JSON.parse(text.slice(text.lastIndexOf('\n')+1));
+                if (milestone) {
+                  assert.equal(second, reviews === 2);
+                  assert.match(text, /FIXTURE:managed-first/);
+                  assert.deepEqual(changes.map(change=>change.path), second ? ['worker-write.txt','z-second.txt'] : ['worker-write.txt']);
+                  if (second) assert.deepEqual(changes[1].worktreeEdits,changes[0].worktreeEdits);
+                }
+                const [change] = changes;
                 assert.equal(change.path, 'worker-write.txt');
                 assert.equal(change.headMode, null);
                 assert.equal(change.indexMode, null);
                 assert.deepEqual(change.worktreeEdits,[{line:1,remove:[],insert:['written by fixture worker']}]);
                 request.receivedEffectiveChange = true;
-                beforeReview(revision);
+                beforeReview(revision, ++reviews);
               }
               delta = call('write', {path:'reviewer-write.txt', content:'should not be written'});
             }
             if (turn === 1) {
               request.rejectedWrite = toolResults[0].content;
               assert.match(request.rejectedWrite, /(?:not found|unknown tool)/i);
-              const value = managed ? {verdict:'approve', revision, findings:'Synthetic fixture is correct.'} : {verdict:'approved'};
+              const value = milestone && reviews === 1 ? {verdict:'changes_requested', revision, findings:'Recheck the first fixture.'} :
+                managed ? {verdict:'approve', revision, findings:'Synthetic fixture is correct.'} : {verdict:'approved'};
               delta = call('structured_output', {value});
             }
           } else {
@@ -141,6 +156,7 @@ export async function startMockProvider({managed = false, beforeReview = () => {
       const preflight = [...children,['settings-worker',0],['settings-worker',1]];
       const gates = [['gate-ok', 0], ['gate-malformed', 0], ['gate-invalid', 0]];
       assert.deepEqual(requests.map(({marker, turn}) => [marker, turn]), expected==='declined' ? [] :
+        expected==='milestone' ? [...children,...children,...children] :
         expected==='managed' ? children : expected==='preflight' ? preflight :
         expected==='lost' ? [...preflight,['late-worker',0],['late-worker',1]] : [...children,...gates]);
       if (expected === 'declined') assert.equal(parentRequests, 0);

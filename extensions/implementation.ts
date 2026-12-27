@@ -8,6 +8,8 @@ import {CONFIG_DIR_NAME, VERSION, getAgentDir, type ExtensionAPI, type Extension
 import {readLocal, targetDirectory} from '../lib/transactions.mjs';
 import {digest} from '../workflows/gates.mjs';
 import {ChildNotDispatchedError, childSpec, implement} from '../workflows/implementation.mjs';
+import {milestone} from '../workflows/milestone.mjs';
+import {maxCorrections} from '../workflows/milestone-state.mjs';
 import {correlateWorkflow, isRunId, readWorkflowArtifact, requireEvidence, verifiedChild, workflowRpc} from './workflow-rpc.mjs';
 
 function configJson(read:() => string, label:string) {
@@ -20,8 +22,6 @@ function diagnostic(error:unknown, fallback:string) {
 }
 
 const pins = configJson(() => readFileSync(new URL('../config/dependencies.json', import.meta.url), 'utf8'), 'dependency pins');
-const command = 'pi-implement';
-const title = 'Approve managed implementation?';
 const dispatchEntry = 'pi-setup.implementation-dispatch';
 const stageMs = 15 * 60 * 1000;
 const readTools = ['read', 'grep', 'find', 'ls', 'contact_supervisor'];
@@ -258,10 +258,12 @@ export default function implementationExtension(pi: ExtensionAPI) {
   pi.on('agent_settled', () => { managedWake = false; });
   pi.on('tool_call', () => busy || pending.size || managedWake ? {block:true, reason:'Managed implementation owns this transition'} : undefined);
 
-  pi.registerCommand(command, {description:'Confirm and run one managed implementation task', handler:async (args, ctx) => {
-    if (busy) { ctx.ui.notify('Managed implementation is already active', 'error'); return; }
+  // Both entry points share the same session guard, preflight and native launcher.
+  async function execute(args:string, ctx:ExtensionContext, mode:'implementation'|'milestone') {
+    const label = `Managed ${mode}`;
+    if (busy) { ctx.ui.notify(`${label} blocked: A managed command is already active.`, 'error'); return; }
     if (pending.size) {
-      ctx.ui.notify('Managed implementation blocked: Prior dispatch is uncertain; close this dedicated session and reconcile its claim.', 'error');
+      ctx.ui.notify(`${label} blocked: Prior dispatch is uncertain; close this dedicated session and reconcile its claim.`, 'error');
       return;
     }
     busy = true;
@@ -271,8 +273,12 @@ export default function implementationExtension(pi: ExtensionAPI) {
       requireEvidence(ctx.isIdle() && ctx.isProjectTrusted() && realpathSync.native(ctx.cwd) === ctx.cwd &&
         ctx.sessionManager.getSessionFile(), 'Use an idle, persisted Pi session at the trusted canonical Git project root');
       const match = /^([a-z0-9][a-z0-9_-]{0,63})\s+([\s\S]+)$/.exec(args.trim());
-      requireEvidence(match && match[2].length <= 4000 && !/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(match[2]),
-        'Usage: /pi-implement <task-id> <requirements, max 4000 characters>');
+      if (mode === 'milestone') {
+        requireEvidence(match && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(match[2]), 'Usage: /pi-milestone <milestone-id> <next-task-id>');
+      } else {
+        requireEvidence(match && match[2].length <= 4000 && !/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(match[2]),
+          'Usage: /pi-implement <task-id> <requirements, max 4000 characters>');
+      }
       const [,id,task] = match!;
       const agentDir = targetDirectory(getAgentDir());
       const apis = await pinnedApis(pi, agentDir);
@@ -286,25 +292,41 @@ export default function implementationExtension(pi: ExtensionAPI) {
         try { approved.set(role, await preflight(apis, pi, ctx, childSpec(role, 'preflight', task) as Spec)); }
         finally { cap.dispose(); }
       }
-      const result = await implement({cwd:ctx.cwd, agentDir, id, task, signal,
-        confirm:async facts => {
-          signal.throwIfAborted();
-          return ctx.ui.confirm(title, [
-            `Task ID: ${facts.id}`, `Requirements:\n${facts.task}`, `Directory: ${facts.cwd}`, `Revision: ${facts.revision}`,
-            'Checks: node --test --test-reporter=tap (before review and after approval; up to 2 correction rounds).',
-            'This runs repository test code, allows the Worker to edit the working tree, and can incur model charges.',
-            `The Reviewer and its model provider receive changed text and paths (up to ${facts.maxReviewBytes} bytes of evidence), including existing uncommitted changes. Pi, pi-subagents and the provider may retain this context. Do not proceed if any change or requirement contains secrets.`,
-            'No staging, commits, or publication are authorized.'
-          ].join('\n\n'), {signal, timeout:120000});
-        },
-        launch:(spec: Spec) => launchStage({apis, pi, ctx, spec, approved:approved.get(spec.agent)!, signal, completionEvent, trackDispatch})
-      });
-      ctx.ui.notify(result.phase === 'approved' ? `Managed implementation approved: ${id} (${result.revision})` :
-        `Managed implementation blocked: ${id} (${result.reason})`, result.phase === 'approved' ? 'info' : 'warning');
+      const common = {cwd:ctx.cwd, agentDir, id, signal,
+        launch:(spec: Spec) => launchStage({apis, pi, ctx, spec, approved:approved.get(spec.agent)!, signal, completionEvent, trackDispatch})};
+      const confirm = (facts:{revision:string,maxReviewBytes:number}, scope:string[], details:string) => {
+        signal.throwIfAborted();
+        return ctx.ui.confirm(`Approve managed ${mode}?`, [
+          ...scope, `Directory: ${ctx.cwd}`, `Revision: ${facts.revision}`,
+          'Checks: node --test --test-reporter=tap (before review and after approval; up to 2 correction rounds).',
+          'This runs repository test code, allows the Worker to edit the working tree, and can incur model charges.',
+          `The Reviewer and its model provider receive changed text and paths (up to ${facts.maxReviewBytes} bytes of evidence), including existing uncommitted changes. Pi, pi-subagents and the provider may retain this context. Do not proceed if any change or requirement contains secrets.`,
+          'No staging, commits, or publication are authorized.', details
+        ].join('\n\n'), {signal, timeout:120000});
+      };
+      if (mode === 'milestone') {
+        const result = await milestone({...common, taskId:task, confirm:facts => confirm(facts, [
+          `Milestone: ${id}. Run only task: ${task}. Serial; no parallel writes.`,
+          `Shared corrections remaining: ${maxCorrections - facts.corrections} of ${maxCorrections}.`,
+          `Plan: milestones/${id}.json (${facts.planDigest}). Review covers all tasks through ${task}.`,
+          `On final approval, create milestones/${id}.report.json with task IDs, owned paths and verification evidence.`
+        ], `Scope and dependencies (JSON):\n${JSON.stringify(facts.plan)}`)});
+        const detail = result.phase === 'blocked' ? result.reason : `${result.revision}; ${result.corrections} corrections used`;
+        ctx.ui.notify(`${label} ${result.phase}: ${id}/${task} (${detail})${result.report ? ` Report: ${result.report}` : ''}`,
+          result.phase === 'blocked' ? 'warning' : 'info');
+      } else {
+        const result = await implement({...common, task, confirm:facts => confirm(facts, [`Task ID: ${id}`], `Requirements:\n${task}`)});
+        ctx.ui.notify(result.phase === 'approved' ? `${label} approved: ${id} (${result.revision})` :
+          `${label} blocked: ${id} (${result.reason})`, result.phase === 'approved' ? 'info' : 'warning');
+      }
     } catch (error) {
-      ctx.ui.notify(`Managed implementation blocked: ${diagnostic(error,'Invalid managed input or evidence')}`, 'error');
+      ctx.ui.notify(`${label} blocked: ${diagnostic(error,'Invalid managed input or evidence')}`, 'error');
     } finally {
       busy = false;
     }
-  }});
+  }
+  pi.registerCommand('pi-implement', {description:'Confirm and run one managed implementation task',
+    handler:(args,ctx) => execute(args,ctx,'implementation')});
+  pi.registerCommand('pi-milestone', {description:'Confirm the next serial task in a committed milestone plan',
+    handler:(args,ctx) => execute(args,ctx,'milestone')});
 }

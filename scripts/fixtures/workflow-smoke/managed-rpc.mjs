@@ -4,7 +4,7 @@ import {once} from 'node:events';
 import {createInterface} from 'node:readline';
 
 export async function runManagedRpc({pi, extension, project, env, task, revision, approved, id='managed-smoke',
-  releaseLateWorker, releaseParentWrite, forbiddenDiagnostic}) {
+  releaseLateWorker, releaseParentWrite, forbiddenDiagnostic, milestone}) {
   const child = spawn(process.execPath, [pi, '--mode', 'rpc', '-e', extension], {
     cwd:project, env, stdio:['pipe', 'pipe', 'pipe'], timeout:90000
   });
@@ -20,8 +20,11 @@ export async function runManagedRpc({pi, extension, project, env, task, revision
       const entry = JSON.parse(line);
       if (entry.type === 'extension_ui_request' && entry.method === 'confirm') {
         assert(!prompt, 'Duplicate confirmation');
-        assert.equal(entry.title, 'Approve managed implementation?');
-        for (const text of [`Task ID: ${id}`, task, project, revision,
+        assert.equal(entry.title, milestone ? 'Approve managed milestone?' : 'Approve managed implementation?');
+        const scope = milestone ? [`Milestone: ${id}. Run only task: ${task}.`, JSON.stringify(milestone.plan),
+          milestone.planDigest, `Shared corrections remaining: ${milestone.remaining} of 2`, `milestones/${id}.report.json`]
+          : [`Task ID: ${id}`, task];
+        for (const text of [...scope, project, revision,
           'node --test --test-reporter=tap (before review and after approval; up to 2 correction rounds)', 'model charges',
           'The Reviewer and its model provider receive changed text and paths', 'may retain this context']) {
           assert(entry.message.includes(text), `Confirmation omitted ${text}`);
@@ -33,7 +36,7 @@ export async function runManagedRpc({pi, extension, project, env, task, revision
         if (releaseParentWrite && entry.message === 'Fixture: command returned; unrelated start did not settle the native wake') {
           assert.match(terminal ?? '',/^Managed implementation approved:/);
           releaseParentWrite();
-        } else if (/^Managed implementation (approved|blocked):/.test(entry.message)) {
+        } else if (/^Managed (implementation|milestone) (approved|paused|blocked):/.test(entry.message)) {
           if (!releaseLateWorker) {
             terminal = entry.message;
             if (!releaseParentWrite) child.stdin.end();
@@ -63,7 +66,7 @@ export async function runManagedRpc({pi, extension, project, env, task, revision
       releaseParentWrite?.();
     }
   });
-  send({id:'managed', type:'prompt', message:`/pi-implement ${id} ${task}`});
+  send({id:'managed', type:'prompt', message:`/${milestone ? 'pi-milestone' : 'pi-implement'} ${id} ${task}`});
   const [code, signal] = await result;
   assert(!forbiddenDiagnostic || ![stderr,...notices].some(text=>text.includes(forbiddenDiagnostic)),
     'Sensitive settings content was exposed in a diagnostic');

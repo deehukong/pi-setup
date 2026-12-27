@@ -19,6 +19,15 @@ function gitBytes(cwd,...args) {
 const git = (cwd,...args) => decode.decode(gitBytes(cwd,...args));
 const records = text => text.split('\0').filter(Boolean);
 
+// Include ignored tracked files as well: ownership cannot rely on index status
+// to hide an ignore rule that would mask a later untracked replacement.
+export function ignoredPaths(cwd,paths) {
+  const result = spawnSync('git',['--no-optional-locks','--no-replace-objects','-c','core.fsmonitor=false',
+    'check-ignore','--no-index','-z','--stdin'],{...options(cwd),stdio:['pipe','pipe','pipe'],input:paths.join('\0')+'\0'});
+  if (result.error || ![0,1].includes(result.status)) throw new Error('Git ignore evidence unavailable');
+  return new Set(records(decode.decode(result.stdout)));
+}
+
 function entries(text,pattern,oidLength) {
   const paths = new Map();
   for (const record of records(text)) {
@@ -81,7 +90,7 @@ function workingFile(path) {
 
 // Use one raw-byte walk for the fingerprint and optional review text. HEAD,
 // index, and effective working files are distinct, even behind Git flags or filters.
-export function revision(cwd,{review=false}={}) {
+export function revision(cwd,{review=false,inventory=false}={}) {
   if (Object.keys(process.env).some(k=>/^GIT_(DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY)$/.test(k)) ||
       realpathSync.native(cwd)!==cwd || git(cwd,'rev-parse','--show-toplevel')!==cwd+'\n') {
     throw new Error('Use the canonical Git project root without redirection');
@@ -95,14 +104,19 @@ export function revision(cwd,{review=false}={}) {
   const hash = createHash('sha256').update(JSON.stringify([cwd,head,index]));
   const blobId = bytes => createHash(head.length===40?'sha1':'sha256').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
   const rows = [];
+  const files = inventory ? new Map() : undefined;
+  const headRef = inventory ? digest(git(cwd,'rev-parse','--symbolic-full-name','HEAD')) : undefined;
+  const indexFlags = inventory ? digest(git(cwd,'ls-files','-v','-z')) : undefined;
   let reviewBytes = 2; // JSON array delimiters
   for (const name of paths) {
     if (name.split('/').some(part=>!part || part==='.' || part==='..')) throw new Error('Unsupported review path');
     const file = workingFile(join(cwd,name));
     const contents = file?.contents ?? Buffer.alloc(0);
-    hash.update(JSON.stringify(file?[name,file.mode,digest(contents)]:[name,null]));
-    if (!review) continue;
+    const contentDigest = file && digest(contents);
+    hash.update(JSON.stringify(file?[name,file.mode,contentDigest]:[name,null]));
     const prior = base.get(name), stage = staged.get(name);
+    files?.set(name,{tracked:Boolean(prior || stage),working:file ? `${file.mode}:${contentDigest}` : null});
+    if (!review) continue;
     const work = file && {mode:file.mode.toString(8),oid:blobId(contents)};
     const mode = item => item?.mode ?? null;
     const oid = item => item?.oid ?? null;
@@ -119,7 +133,8 @@ export function revision(cwd,{review=false}={}) {
     if (reviewBytes>maxReviewBytes) throw new Error('Review evidence is too large');
     rows.push(line);
   }
-  return {head,index:digest(index),revision:hash.digest('hex'),...(review?{changes:`[${rows.join(',')}]`}:{})};
+  return {head,index:digest(index),revision:hash.digest('hex'),...(review?{changes:`[${rows.join(',')}]`}:{}),
+    ...(inventory?{files,headRef,indexFlags}:{})};
 }
 
 // Validate the fixed Node reporter's record stream, not arbitrary TAP or YAML.
@@ -221,12 +236,16 @@ export function testEvidence({error,status,signal,stdout}) {
   return {total,passed,failed};
 }
 
+export class CheckInterruptedError extends Error {
+  constructor() { super('Test process interrupted'); }
+}
+
 export async function check(cwd,signal) {
   // Keep Pi responsive. On timeout/abort stop the whole test group, not just
   // the coordinator, and wait for close before returning to the workflow.
   const deadline = AbortSignal.timeout(120000);
   const stop = signal ? AbortSignal.any([signal,deadline]) : deadline;
-  stop.throwIfAborted();
+  if (stop.aborted) throw new CheckInterruptedError();
   const child = spawn(process.execPath,['--test','--test-reporter=tap'],{
     cwd,detached:true,stdio:['ignore','pipe','ignore'],env:{...process.env,NODE_OPTIONS:'',NODE_TEST_CONTEXT:undefined}
   });
@@ -252,6 +271,7 @@ export async function check(cwd,signal) {
       });
       child.once('close',(status,signal)=>resolve({status,signal}));
     });
+    if (stop.aborted || result.signal && !error) throw new CheckInterruptedError();
     return testEvidence({...result,error,stdout:Buffer.concat(chunks).toString('utf8')});
   } finally { stop.removeEventListener('abort',terminate); }
 }

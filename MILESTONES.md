@@ -1,6 +1,6 @@
 # Pi Setup delivery plan
 
-**M0–M2 are published. M2 remediation `fdea5af` supersedes the defective checkpoint `0433c6c`. M3 is committed locally. M4 checkpoint `3f4afd7` has two known validation defects; the [local remediation](docs/m4-verification.md#post-checkpoint-remediation) was tested on macOS. M5–M7 are planned.** The first complete portable environment is the M0–M3 target. Approve work one milestone at a time. Do not use the live Pi installation as a test fixture.
+**M0–M2 are published. M2 remediation `fdea5af` supersedes the defective checkpoint `0433c6c`. M3 and M4 are committed locally. The [M4 fix](docs/m4-verification.md#post-checkpoint-remediation) `920361a` supersedes defective checkpoint `3f4afd7`. M5 is implemented locally for serial Node tasks; M6–M7 are planned.** The first complete portable environment is the M0–M3 target. Approve work one milestone at a time. Do not use the live Pi installation as a test fixture.
 
 ## M0 — Repository foundation
 
@@ -45,9 +45,11 @@ See [M4 verification and limits](docs/m4-verification.md). Only the explicitly l
 
 ## M5 — Milestone orchestration and recovery
 
-- [ ] Accept only approved scope. Track dependencies, ownership and per-task verification. Preserve local edits and never reset retry counts on resume.
-- [ ] Enforce at most two active children per managed workflow, no recursive workers, and isolated worktrees for parallel writes. Exercise interruptions and integration conflicts.
-- [ ] Produce a final project-owned acceptance matrix and evidence report. No automatic commits without opt-in. Keep publication separately authorized.
+- [x] Accept only approved scope. Track dependencies, ownership and per-task verification. Preserve local edits and never reset retry counts on resume.
+- [x] Enforce at most two active children per managed workflow, no recursive workers, and isolated worktrees for parallel writes. Exercise interruptions and integration conflicts.
+- [x] Produce a final project-owned acceptance matrix and evidence report. No automatic commits without opt-in. Keep publication separately authorized.
+
+[M5 verification and limits](docs/m5-verification.md): one child at a time. The serial profile rejects parallel requests entirely; it does not implement parallel worktree execution. Recovery is limited to verified task boundaries. Git integration and publication remain manual.
 
 ## M6 — Curated knowledge and project initialization
 

@@ -2,7 +2,7 @@
 
 A personal, portable development environment built on upstream [Pi](https://pi.dev) and [pi-subagents](https://github.com/nicobailon/pi-subagents). Previously `pi-model-tiers`; existing clones can [update their remote](docs/migration.md#existing-clones) without recloning.
 
-**M4 adds an opt-in managed implementation command** for Node test projects. Bootstrap, diagnostics, portable prompts and skills, and the original tier CLI remain available. [model-tiers.json](model-tiers.json) controls startup and role models, thinking levels and context limits. Managed milestones and upgrades are not included.
+**M5 adds serial, resumable milestones** to the opt-in managed implementation command for Node test projects. Bootstrap, diagnostics, portable prompts and skills, and the original tier CLI remain available. [model-tiers.json](model-tiers.json) controls startup and role models, thinking levels and context limits. Automatic upgrades are not included.
 
 [Architecture](ARCHITECTURE.md) · [Decisions](DECISIONS.md) · [Baseline and gaps](docs/baseline.md) · [Migration](docs/migration.md) · [Milestones](MILESTONES.md) · [Agent instructions](AGENTS.md)
 
@@ -72,6 +72,31 @@ Review the proposed task, directory, revision, tests and disclosure notice befor
 
 **Blocked?** Keep the diff. An uncertain dispatch leaves an `active` claim and blocks parent tool calls and additional managed requests in the dedicated session. Close that session and reconcile native lifecycle evidence with the operator, including the private task record under `<target>/pi-setup/implementation/`. Do not delete the claim, reuse an ID, or start another writer to work around it. M4 does not automatically resume interrupted tasks. See [verification, supported inputs and recovery](docs/m4-verification.md).
 
+## Managed milestones (M5)
+
+`/milestone` is advisory. **`/pi-milestone <milestone-id> <next-task-id>`** is provided by the same explicitly loaded extension as [M4](#managed-implementation-m4). Use the same trusted Node test profile, private agent directory and dedicated session precautions. Parallel tasks are not supported. The command never stages, commits, merges, pushes or deploys.
+
+Before starting, review and commit a plan in the **target project**, for example `milestones/import.json`:
+
+```json
+{
+  "version": 1,
+  "id": "import",
+  "tasks": [
+    {"id":"parse", "criterion":"Reject empty input and test it", "dependsOn":[], "files":["src/parse.js","test/parse.test.js"]},
+    {"id":"cli", "criterion":"Show the parse error on stderr and test the exit status", "dependsOn":["parse"], "files":["src/cli.js","test/cli.test.js"]}
+  ]
+}
+```
+
+Make `/milestones/import.report.json` a Git ignore rule before starting. The report must not exist or be tracked. Start with a clean supported Git checkout. Every listed file must change, each path has one owner and dependencies must point backwards. No wildcards, shared files or custom commands. Split up tasks differently if they need the same file.
+
+1. Run `/pi-milestone import parse`. Inspect the committed plan, task, directory, revision, checks, disclosure and shared budget before confirming. Only that task is authorized. Worker and tests have your privileges; ownership checks detect changes, not prevent writes.
+2. Wait for **paused**. Leave the resulting changes in place, **unstaged and uncommitted**. To resume, use the same checkout and agent directory, even in a fresh session, and run `/pi-milestone import cli`. Confirm again. The plan, prior evidence, HEAD, index and working tree must still match. There are at most two correction rounds across the entire milestone.
+3. On **approved**, inspect `milestones/import.report.json`. It maps tasks to paths, dependencies, checks, verdicts and revisions. The last fresh review and checks cover all tasks together. The report alone is not proof of completion. Later integration or edits require new verification.
+
+**Blocked or interrupted?** Preserve the working tree and private records. Never replay an uncertain writer, delete a claim or change IDs to reset the budget. Only a verified task boundary is resumable. See [M5 input limits, recovery and verification](docs/m5-verification.md).
+
 ## Change a tier
 
 | Tier | Model | Window | Thinking → roles |
@@ -119,4 +144,4 @@ node apply-tiers.mjs --agent-dir "$HOME/.pi/agent" --apply
 
 ## Tests
 
-Run `npm test` for isolated synthetic cases. See [M3 verification](docs/m3-verification.md) for the separate offline smoke and resource precedence tests with pinned upstream packages.
+Run `npm test` for isolated synthetic cases. See [M3 verification](docs/m3-verification.md) for resource precedence tests and [M5 verification](docs/m5-verification.md) for the separate offline smokes with pinned upstream packages.

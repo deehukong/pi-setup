@@ -1,5 +1,5 @@
-// Opt-in M4 contract test. Supply a populated npm cache; no live Pi is used.
-// Reproduce: node scripts/workflow-smoke.mjs "$HOME/.npm" [--managed]
+// Opt-in M4/M5 contract tests. Supply a populated npm cache; no live Pi is used.
+// Reproduce: node scripts/workflow-smoke.mjs "$HOME/.npm" [--managed|--milestone]
 import assert from 'node:assert/strict';
 import {spawn, spawnSync} from 'node:child_process';
 import {once} from 'node:events';
@@ -9,14 +9,17 @@ import {dirname, join, resolve} from 'node:path';
 import {onPath} from '../lib/runtime.mjs';
 import {startMockProvider, syntheticSettingsMarker} from './fixtures/workflow-smoke/mock-provider.mjs';
 import {runManagedRpc} from './fixtures/workflow-smoke/managed-rpc.mjs';
+import {prepareMilestone, verifyMilestone} from './fixtures/workflow-smoke/milestone-check.mjs';
 import {digest} from '../workflows/gates.mjs';
 
 const pins = JSON.parse(readFileSync(new URL('../config/dependencies.json', import.meta.url)));
 const fixture = join(import.meta.dirname, 'fixtures/workflow-smoke');
 const [cache, mode, ...extra] = process.argv.slice(2);
-assert(cache && existsSync(join(cache, '_cacache')) && !extra.length && [undefined, '--managed'].includes(mode),
-  'Supply a populated npm cache directory and optionally --managed');
-const managed = mode === '--managed';
+assert(cache && existsSync(join(cache, '_cacache')) && !extra.length && [undefined, '--managed', '--milestone'].includes(mode),
+  'Supply a populated npm cache directory and optionally --managed or --milestone');
+const milestone = mode === '--milestone';
+const managed = mode === '--managed' || milestone;
+const extension = resolve(import.meta.dirname, '../extensions/implementation.ts');
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'workflow smoke ')));
 let provider;
 try {
@@ -66,7 +69,8 @@ try {
   const contractExtension = join(npmRoot, 'scripts/fixtures/workflow-smoke/contract-extension.ts');
   if (managed) {
     copyFileSync(join(fixture, 'managed-check.mjs'), join(project, 'fixture.test.mjs'));
-    run(git, ['add', 'fixture.test.mjs'], project);
+    if (milestone) prepareMilestone(project);
+    run(git, ['add', 'fixture.test.mjs', ...milestone ? ['.gitignore','milestones/example.json'] : []], project);
     run(git, ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--quiet', '-m', 'Fixture'], project);
   } else {
     mkdirSync(join(npmRoot, 'scripts/fixtures/workflow-smoke'), {recursive:true});
@@ -75,8 +79,8 @@ try {
     copyFileSync(join(fixture, 'finite-check.mjs'), join(project, 'finite-check.mjs'));
     copyFileSync(resolve(import.meta.dirname, '../extensions/workflow-rpc.mjs'), join(npmRoot, 'extensions/workflow-rpc.mjs'));
   }
-  provider = await startMockProvider({managed, beforeReview(reviewed) {
-    assert.equal(readFileSync(env.WORKFLOW_SMOKE_TEST_LOG, 'utf8'), 'tested\n');
+  provider = await startMockProvider({managed, milestone, beforeReview(reviewed, number) {
+    assert.equal(readFileSync(env.WORKFLOW_SMOKE_TEST_LOG, 'utf8'), 'tested\n'.repeat(milestone ? [1,2,4][number-1] : 1));
     assert.equal(reviewed, fingerprint().revision);
   }});
   const json = (name, value) => writeFileSync(join(agent, name), JSON.stringify(value), {flag:'wx'});
@@ -89,9 +93,12 @@ try {
     defaultProvider:'workflow-smoke', defaultModel:'parent',
     subagents:{defaultModel:'workflow-smoke/child'}
   });
-  if (managed) {
+  if (milestone) {
+    await verifyMilestone({pi,extension,env,project,agent,provider,fingerprint});
+    console.log(`PASS milestone smoke: Pi ${pins.pi.version} / pi-subagents ${pins.subagents.version} / ${process.platform}/${process.arch} Node ${process.versions.node}`);
+  } else if (managed) {
     const initial = fingerprint();
-    const args = {pi, extension:resolve(import.meta.dirname, '../extensions/implementation.ts'), project, env,
+    const args = {pi, extension, project, env,
       task:'FIXTURE:managed Create worker-write.txt with the required content.', revision:initial.revision};
     const state = join(agent, 'pi-setup', 'implementation', digest(project));
     const decline = await runManagedRpc({...args, approved:false});
