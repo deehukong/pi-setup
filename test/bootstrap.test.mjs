@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
+import {cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {validatePlatform,plan,prepare} from '../lib/bootstrap.mjs';
@@ -29,6 +29,14 @@ function collide(planner) {
 function recheck(stage) {
   if (MODE===stage+'-collision') collide();
   if (MODE.startsWith(stage+'-planner-collision')) collide(true);
+  if (MODE===stage+'-prompt-collision') {
+    fs.mkdirSync(path.join(dir,'prompts'),{recursive:true});
+    fs.writeFileSync(path.join(dir,'prompts/implement.md'),'SENSITIVE-MARKER');
+  }
+  if (MODE===stage+'-portable-drift') {
+    const checkout = config.packages.find(p=>typeof p==='string' && path.isAbsolute(p));
+    fs.appendFileSync(path.join(checkout,'prompts/implement.md'),'\\nPortable edit during recheck.\\n');
+  }
   if (MODE===stage+'-planner-collision-with-record-edit') {
     const record = path.join(dir,'pi-setup/bootstrap.json');
     fs.writeFileSync(record,fs.readFileSync(record,'utf8')+'\\n');
@@ -57,13 +65,25 @@ else if (args[0]==='install') {
   console.log('demo deep 100K 10K yes yes');
   if(MODE!=='missing') console.log('demo quick 100K 10K yes yes');
 } else if(args.includes('rpc')) {
-  if (!args.includes('--no-session') || !args.includes('--offline') || !args.includes('--no-approve')) process.exit(9);
+  if (!args.includes('--no-session') || !args.includes('--offline') || !args.includes('--no-approve') || process.cwd()!=='/') process.exit(9);
+  const resources = {implement:'package',milestone:'package','skill:change-verification':'package','skill:milestone-handoff':'package'};
+  if (MODE==='missing-portable-report') delete resources.implement;
+  if (MODE==='wrong-portable-source') resources.implement='wrong-source';
+  if (MODE==='project-prompt') resources.milestone='wrong-source';
+  if (MODE==='extension-prompt') resources.implement='shadowed';
+  if (MODE==='competing-package-skill') resources['skill:change-verification']='wrong-source';
+  if (MODE==='private-portable-report') resources['skill:milestone-handoff']='/SENSITIVE-MARKER';
+  const input = JSON.parse(process.env.PI_SETUP_PROBE_INPUT);
+  const checkout = config.packages.find(p=>typeof p==='string' && path.isAbsolute(p));
+  if (input.checkoutSource!==checkout || input.checkout!==checkout || input.entry!==path.join(pkg,'bundle/index.js')) process.exit(9);
+  const localPlanner = fs.existsSync(path.join(dir,'agents/planner.md')) && MODE!=='ignore-user-planner';
+  const plannerBase = localPlanner ? dir : checkout;
   console.log('private-runtime-noise');
   console.log('PI_SETUP_PROBE:'+JSON.stringify({
-    tool:MODE==='shadowed' ? '/another/subagent.js' : path.join(pkg,'bundle/index.js'),
-    active:MODE!=='inactive',command:MODE!=='no-command',
+    tool:MODE!=='shadowed',
+    active:MODE!=='inactive',command:MODE!=='no-command',resources,
     agents:{
-      planner:{source:'package',model:'demo/deep:high',thinking:'high',filePath:path.join(config.packages.find(p=>typeof p==='string' && path.isAbsolute(p)),'agents/planner.md')},
+      planner:{source:localPlanner ? 'user' : 'package',model:'demo/deep:high',thinking:'high',expectedPath:input.planner===path.join(plannerBase,'agents/planner.md') && MODE!=='wrong-planner-path'},
       scout:MODE==='missing-agent' ? null : {source:MODE==='project-agent'?'project':MODE==='competing-package'?'package':'builtin',model:MODE==='stale-agent'?'demo/old:low':'demo/quick:low',thinking:'low'}
     },
     model:MODE==='stale'?'demo/old':'demo/deep',thinking:'high',
@@ -105,6 +125,17 @@ fs.renameSync = (source,dest) => {
 syncBuiltinESMExports();
 `;
 
+function isolateEnv(t, values) {
+  for (const [key,value] of Object.entries(values)) {
+    const previous = process.env[key];
+    t.after(()=>{
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+    process.env[key] = value;
+  }
+}
+
 function fixture(t,folder='agent dir') {
   const home = mkdtempSync(join(tmpdir(),'pi setup '));
   t.after(() => rmSync(home,{recursive:true,force:true}));
@@ -117,10 +148,19 @@ function fixture(t,folder='agent dir') {
   const install = (name,source) => writeFileSync(join(bin,name),source,{mode:0o700});
   const tool = () => install('pi',fakePi);
   const calls = () => existsSync(trace) ? readFileSync(trace,'utf8').trim().split('\n').map(line=>JSON.parse(line)) : [];
+  let cliPath = cli;
+  const isolateCheckout = () => {
+    const repo = join(home,'fixture checkout');
+    for (const item of ['agents','bin','config','lib','prompts','skills','package.json','tiers.mjs']) {
+      cpSync(join(checkout,item),join(repo,item),{recursive:true});
+    }
+    cliPath = join(repo,'bin/pi-setup.mjs');
+    return repo;
+  };
   const run = (args, mode='normal', path) => {
     const atCommit = mode.startsWith('tier-commit-');
     const preload = atCommit ? ['--import',`data:text/javascript;base64,${Buffer.from(tierCommitInjection).toString('base64')}`] : [];
-    const r = spawnSync(process.execPath,[...preload,cli,...args,'--config',config,'--agent-dir',dir],{
+    const r = spawnSync(process.execPath,[...preload,cliPath,...args,'--config',config,'--agent-dir',dir],{
       cwd:home,encoding:'utf8',timeout:12000,env:{HOME:home,PATH:path ?? (atCommit ? `${join(home,'earlier')}:${bin}` : bin),
         PATH_HELPER:path ? '1' : '',TRACE:trace,MODE:mode,FIXTURE_DIR:join(realpathSync.native(home),folder),
         PI_CODING_AGENT_DIR:join(home,'wrong target')}
@@ -138,7 +178,7 @@ function fixture(t,folder='agent dir') {
   install('npm',stub+verifyPathHelper+`\nconst a=process.argv.slice(2),fs=require('node:fs'),p=require('node:path');
     if(!a.includes('--prefix')||!a.includes('@earendil-works/pi-coding-agent@1.12.0')||a.includes('-g')) process.exit(8);
     const b=p.join(a[a.indexOf('--prefix')+1],'node_modules/.bin');fs.mkdirSync(b,{recursive:true});fs.writeFileSync(p.join(b,'pi'),${JSON.stringify(fakePi)},{mode:0o700});`);
-  return {home,dir,tool,run,calls,settings,seed,config};
+  return {home,dir,tool,run,calls,settings,seed,config,isolateCheckout};
 }
 
 const apply = ['bootstrap','--apply'];
@@ -171,6 +211,7 @@ test('missing Pi: user-scoped install, pinned registration, login pause, resume,
   assert.equal(ok.status,0,ok.text);
   assert.match(ok.text,/web.*optional|optional.*web/i);
   assert.match(ok.text,/user scope.*scout.*builtin/i);
+  assert.match(ok.text,/PASS fresh user package.*\/implement.*\/milestone.*\/skill:change-verification.*\/skill:milestone-handoff/);
   assert.equal(settings().defaultModel,'deep');
   assert.equal(settings().subagents.agentOverrides.scout.model,'demo/quick');
   assert(!existsSync(join(dir,'agents/planner.md')));
@@ -285,9 +326,7 @@ test('missing model does not mutate tiers; upstream error output stays private',
 
 test('a changed approval snapshot blocks registration', t => {
   const {dir,config,tool,seed,calls,home} = fixture(t);
-  const previous = process.env.PATH;
-  t.after(()=>{process.env.PATH=previous;});
-  process.env.PATH = join(home,'tools');
+  isolateEnv(t,{HOME:home,PATH:join(home,'tools')});
   tool();seed({theme:'green'});
   const params = {dir,tiers:JSON.parse(readFileSync(config))};
   const approved = plan(params);
@@ -298,14 +337,7 @@ test('a changed approval snapshot blocks registration', t => {
 
 test('prepare rejects a newly shadowed tier role after preview', t => {
   const {dir,config,tool,calls,home} = fixture(t);
-  for (const [key,value] of Object.entries({PATH:join(home,'tools'),TRACE:join(home,'trace')})) {
-    const previous = process.env[key];
-    t.after(()=>{
-      if (previous === undefined) delete process.env[key];
-      else process.env[key] = previous;
-    });
-    process.env[key] = value;
-  }
+  isolateEnv(t,{HOME:home,PATH:join(home,'tools'),TRACE:join(home,'trace')});
   tool();
   const params = {dir,tiers:JSON.parse(readFileSync(config))};
   const approved = plan(params);
@@ -339,9 +371,7 @@ test('a malformed tier role list is diagnosed before executable calls', t => {
 
 for (const binary of ['pi','npm']) test(`replacing ${binary} after preview blocks execution`, t => {
   const {dir,config,tool,home} = fixture(t);
-  const previous = process.env.PATH;
-  t.after(()=>{process.env.PATH=previous;});
-  process.env.PATH = join(home,'tools');
+  isolateEnv(t,{HOME:home,PATH:join(home,'tools')});
   if (binary==='pi') tool();
   const params = {dir,tiers:JSON.parse(readFileSync(config))};
   const approved = plan(params);
@@ -596,3 +626,145 @@ for(const mode of ['shadowed','inactive','stale','no-command','missing-agent','p
     assert.match(r.text,/subagent|model|runtime/i);
   });
 }
+
+for (const [label,files,command,count] of [
+  ['identical prompt copy',{'prompts/implement.md':readFileSync(join(checkout,'prompts/implement.md'))},'implement',1],
+  ['modified prompt',{'prompts/milestone.md':'SENSITIVE-MARKER'},'milestone',1],
+  ['nested skills sharing a declared name',{
+    'skills/SENSITIVE-MARKER/first/SKILL.md':'---\nname: change-verification\ndescription: Synthetic\n---\n',
+    'skills/second/SKILL.md':'---\nname: "change-verification" # same name\ndescription: Synthetic\n---\n'
+  },'skill:change-verification',2],
+  ['home Agent Skills directory',{'../.agents/skills/milestone-handoff/SKILL.md':'---\ndescription: Synthetic\n---\n'},'skill:milestone-handoff',1],
+  ['standalone Markdown skill',{'skills/local.md':'---\nname: milestone-handoff\ndescription: Synthetic\n---\n'},'skill:milestone-handoff',1]
+]) test(`portable migration preserves ${label} and blocks before any Pi call, including with --adopt`, t => {
+  const {dir,tool,run,calls,seed} = fixture(t);
+  tool();
+  seed({theme:'dark'});
+  const before = readFileSync(join(dir,'settings.json'),'utf8');
+  for (const [name,body] of Object.entries(files)) {
+    const path = join(dir,name);
+    mkdirSync(resolve(path,'..'),{recursive:true});
+    writeFileSync(path,body);
+  }
+  for (const args of [['bootstrap','--dry-run','--adopt'],[...apply,'--adopt'],probe]) {
+    const result = run(args);
+    assert.equal(result.status,2,result.text);
+    assert(result.text.includes(`/${command}`),result.text);
+    if (count>1) assert.match(result.text,/2 conventional user definitions/);
+    assert.match(result.text,/resolve.*manually/i);
+  }
+  assert.deepEqual(calls(),[]);
+  assert.equal(readFileSync(join(dir,'settings.json'),'utf8'),before);
+  for (const [path,body] of Object.entries(files)) assert.deepEqual(readFileSync(join(dir,path)),Buffer.from(body));
+  assert(!existsSync(join(dir,'pi-setup')));
+});
+
+test('an ambiguously named user skill blocks portable migration without exporting its name or contents', t => {
+  const {dir,run,calls} = fixture(t);
+  mkdirSync(join(dir,'skills/SENSITIVE-MARKER'),{recursive:true});
+  writeFileSync(join(dir,'skills/SENSITIVE-MARKER/SKILL.md'),'---\nname: >-\n  change-verification\ndescription: Synthetic\n---\n');
+  const failed = run(apply);
+  assert.equal(failed.status,2,failed.text);
+  assert.match(failed.text,/ambiguous.*user skill/i);
+  assert.deepEqual(calls(),[]);
+  assert(!existsSync(join(dir,'pi-setup')));
+});
+
+for (const [mode,command] of [
+  ['missing-portable-report','implement'],['wrong-portable-source','implement'],['extension-prompt','implement'],
+  ['competing-package-skill','skill:change-verification'],['project-prompt','milestone'],['private-portable-report','skill:milestone-handoff']
+]) test(`portable runtime rejects ${mode} without claiming successful verification`, t => {
+  const {tool,run,dir} = fixture(t);
+  tool();
+  assert.equal(run(apply).status,0);
+  const file = join(dir,'pi-setup/bootstrap.json');
+  const verified = readFileSync(file,'utf8');
+  const failed = run(probe,mode);
+  assert.equal(failed.status,2,failed.text);
+  assert(failed.text.includes(`/${command}`),failed.text);
+  assert.doesNotMatch(failed.text,/PASS fresh user package/);
+  assert.equal(readFileSync(file,'utf8'),verified);
+  assert.equal(run(apply,mode).status,2);
+  assert.equal(JSON.parse(readFileSync(file)).verified,null);
+});
+
+test('bootstrap approval and verification follow portable files without affecting tier ownership', t => {
+  const {dir,tool,run,isolateCheckout} = fixture(t);
+  const repo = isolateCheckout();
+  tool();
+  assert.equal(run(apply).status,0);
+  const ownership = readFileSync(join(dir,'pi-setup/ownership.json'),'utf8');
+  const record = join(dir,'pi-setup/bootstrap.json');
+  let verified = JSON.parse(readFileSync(record)).verified;
+  for (const path of ['prompts/milestone.md','skills/change-verification/SKILL.md','agents/planner.md','package.json']) {
+    const file = join(repo,path);
+    writeFileSync(file,readFileSync(file,'utf8')+'\n');
+    assert.equal(run(['bootstrap','--dry-run']).status,1,path);
+    assert.equal(run(apply).status,0,path);
+    const next = JSON.parse(readFileSync(record)).verified;
+    assert.notEqual(next,verified,path);
+    verified = next;
+  }
+  for (const stage of ['catalog','runtime']) {
+    const failed = run(apply,stage+'-portable-drift');
+    assert.equal(failed.status,2,failed.text);
+    assert.match(failed.text,/changed.*preview/i);
+    assert.equal(JSON.parse(readFileSync(record)).verified,null);
+    assert.equal(run(['bootstrap','--dry-run']).status,1);
+    assert.equal(run(apply).status,0);
+  }
+  assert.equal(readFileSync(join(dir,'pi-setup/ownership.json'),'utf8'),ownership);
+});
+
+for (const stage of ['catalog','runtime']) test(`a portable user conflict during ${stage} prevents verified bootstrap`, t => {
+  const {dir,tool,run} = fixture(t);
+  tool();
+  assert.equal(run(apply).status,0);
+  const failed = run(apply,stage+'-prompt-collision');
+  assert.equal(failed.status,2,failed.text);
+  assert.match(failed.text,/Conflict.*\/implement/);
+  assert.equal(readFileSync(join(dir,'prompts/implement.md'),'utf8'),'SENSITIVE-MARKER');
+  assert.equal(JSON.parse(readFileSync(join(dir,'pi-setup/bootstrap.json'))).verified,null);
+});
+
+test('approved adoption claims matching tier leaves, not an existing package or user Planner', t => {
+  const {dir,tool,run,seed} = fixture(t);
+  tool();
+  seed({defaultModel:'deep',packages:[checkout]});
+  const planner = join(dir,'agents/planner.md');
+  const original = readFileSync(join(checkout,'agents/planner.md'));
+  mkdirSync(join(dir,'agents'));
+  writeFileSync(planner,original);
+  const ownership = () => JSON.parse(readFileSync(join(dir,'pi-setup/ownership.json')));
+  const leaf = JSON.stringify(['settings.json','defaultModel']);
+  const normal = run(apply);
+  assert.equal(normal.status,0,normal.text);
+  assert.match(normal.text,/User Planner shadows package Planner; preserved/);
+  assert.match(normal.text,/planner \(user\)/);
+  assert(!Object.hasOwn(ownership().leaves,leaf));
+  const preview = run(['bootstrap','--dry-run','--adopt']);
+  assert.equal(preview.status,1,preview.text);
+  assert(!Object.hasOwn(ownership().leaves,leaf));
+  const adopted = run([...apply,'--adopt']);
+  assert.equal(adopted.status,0,adopted.text);
+  assert(Object.hasOwn(ownership().leaves,leaf));
+  assert.deepEqual(readFileSync(planner),original);
+  assert(!Object.hasOwn(JSON.parse(readFileSync(join(dir,'pi-setup/bootstrap.json'))).managed,'checkout'));
+  for (const mode of ['ignore-user-planner','wrong-planner-path']) {
+    const wrong = run(probe,mode);
+    assert.equal(wrong.status,2,wrong.text);
+    assert.match(wrong.text,/Unexpected runtime Planner origin/);
+  }
+});
+
+test('a missing reviewed package file blocks bootstrap before writing', t => {
+  const {tool,dir,isolateCheckout,run,calls} = fixture(t);
+  tool();
+  const repo = isolateCheckout();
+  rmSync(join(repo,'skills/milestone-handoff/SKILL.md'));
+  const result = run(apply);
+  assert.equal(result.status,2,result.text);
+  assert.match(result.text,/Missing or unsafe portable package file: skills\/milestone-handoff\/SKILL\.md/);
+  assert.deepEqual(calls(),[]);
+  assert(!existsSync(dir));
+});

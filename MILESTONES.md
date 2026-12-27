@@ -1,6 +1,6 @@
 # Pi Setup delivery plan
 
-**M0 and M1 are published. M2 checkpoint `0433c6c` has [two known verification defects](docs/m2-verification.md#checkpoint-blockers). The [remediation](docs/m2-verification.md#post-checkpoint-remediation-evidence) was tested on macOS; Linux evidence predates the corrections. M3–M7 are planned.** The first complete portable environment is the M0–M3 target. Approve work one milestone at a time. Do not use the live Pi installation as a test fixture.
+**M0–M2 are published. M2 remediation `fdea5af` supersedes the defective checkpoint `0433c6c`. M3 is implemented locally; M4–M7 are planned.** The first complete portable environment is the M0–M3 target. Approve work one milestone at a time. Do not use the live Pi installation as a test fixture.
 
 ## M0 — Repository foundation
 
@@ -29,9 +29,11 @@ See [M2 evidence and limits](docs/m2-verification.md). Fresh user-scope prefligh
 
 ## M3 — Portable resources and migration
 
-- [ ] Verify one native package provides the custom Planner, reviewed prompts and initial skills. Do not duplicate upstream definitions or install this repository's `AGENTS.md` globally.
-- [ ] Generalize the implement and milestone prompts. Preserve modified local resources, surface conflicts and test precedence against user and project overrides.
-- [ ] Verify clean installation and existing-machine adoption with synthetic fixtures. Require explicit approval before retiring any live duplicate. Demonstrate no private project material in the package.
+- [x] Verify one native package provides the custom Planner, reviewed prompts and initial skills. Do not duplicate upstream definitions or install this repository's `AGENTS.md` globally.
+- [x] Generalize the implement and milestone prompts. Preserve modified local resources, surface conflicts and test precedence against user and project overrides.
+- [x] Verify clean installation and existing-machine adoption with synthetic fixtures. Require explicit approval before retiring any live duplicate. Demonstrate no private project material in the package.
+
+See [M3 verification and limits](docs/m3-verification.md). The prompts are advisory. No live resource migration or workflow enforcement was performed.
 
 ## M4 — Deterministic implementation workflow
 

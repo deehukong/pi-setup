@@ -78,23 +78,36 @@ This pass targets only the two blockers in `0433c6c`. It is implementation evide
 - Bootstrap retains its original approval guard through the tier commit. It checks the exact committed bytes supplied in memory by the tier writer and rechecks the other approved inputs before launching the runtime probe. The tier result and CLI do not expose those bytes. The tests make Pi B appear earlier on `PATH` and edit `bootstrap.json` at the ownership receipt rename. They also edit the newly written settings or unchanged models as the tier lock is released. Bootstrap stops before runtime, preserves concurrent edits, and leaves the completed tier transaction intact. A subsequent approved run verifies successfully; repeat apply leaves the files unchanged.
 - Approved catalog failure, login pause, runtime failure and postcommit guard failure clear a prior verification marker even when the incoming fingerprint is pending, provided the bootstrap record still matches under the lock. Doctor does not clear it. The tests start with a verified package installation, add an exact user copy of the Planner, and trigger catalog and runtime Planner collisions or a login pause. Removing that file leaves preview at exit **1** after approved failure, not **0**, until a successful resume. Concurrent edits to the bootstrap record are preserved rather than overwritten.
 
-On macOS arm64 with Node 24.24.0, all seven new cases failed with the checkpoint code (four false runtime successes and three false clean previews), then passed with the remediation. To reproduce the comparison without changing the checkout:
+On macOS arm64 with Node 24.24.0, all seven new cases failed with the checkpoint code (four false runtime successes and three false clean previews), then passed with the remediation. To reproduce from the checkout, extract both historical revisions into temporary directories and run the same published M2 fixture against both. Do not use the current test file: the M3 fake Pi is incompatible with M2.
 
 ```sh
 (
+  set -e
   scratch=$(mktemp -d)
   trap 'rm -rf "$scratch"' EXIT
-  git archive 0433c6c | tar -x -C "$scratch" &&
-    cp test/bootstrap.test.mjs "$scratch/test/bootstrap.test.mjs" &&
-    cd "$scratch" &&
+  for revision in 0433c6c fdea5af; do
+    mkdir "$scratch/$revision"
+    git archive --output="$scratch/$revision.tar" "$revision"
+    tar -xf "$scratch/$revision.tar" -C "$scratch/$revision"
+  done
+  cp "$scratch/fdea5af/test/bootstrap.test.mjs" "$scratch/0433c6c/test/bootstrap.test.mjs"
+
+  run_cases() (
+    cd "$scratch/$1" || exit 2
+    printf '\nTesting %s\n' "$1"
     node --test --test-reporter=spec --test-name-pattern='at the tier commit boundary|fingerprint is already pending' test/bootstrap.test.mjs
+  )
+  checkpoint_status=0
+  run_cases 0433c6c || checkpoint_status=$?
+  if [ "$checkpoint_status" -ne 1 ]; then
+    printf 'Expected checkpoint exit 1, got %s\n' "$checkpoint_status" >&2
+    exit 1
+  fi
+  run_cases fdea5af
 )
-node --test --test-reporter=spec --test-name-pattern='at the tier commit boundary|fingerprint is already pending' test/bootstrap.test.mjs
-npm test
-git diff --check
 ```
 
-The first command exits **1** on the checkpoint; the corresponding run on the remediated checkout passed 7/7. `npm test` passed 113/113 without skips, including standalone M1 lock and recovery tests; `git diff --check` passed. The parent repeated the full suite (113/113) and `node scripts/smoke.mjs "$HOME/.npm"` on macOS arm64. The isolated offline upstream smoke passed, including resume, runtime doctor, repeat bootstrap and both existing-install scenarios. Linux evidence is still limited to the earlier 86-test revision.
+Check both reports: `0433c6c` exits **1** with seven assertion failures after fixture setup (four bootstrap status **0** instead of **2**, three preview status **0** instead of **1**). `fdea5af` exits **0** with 7/7 passing. On the remediated M2 revision, `npm test` passed 113/113 without skips, including standalone M1 lock and recovery tests; `git diff --check` passed. The parent repeated the full suite (113/113) and `node scripts/smoke.mjs "$HOME/.npm"` on macOS arm64. The isolated offline upstream smoke passed, including resume, runtime doctor, repeat bootstrap and both existing-install scenarios. Linux evidence is still limited to the earlier 86-test revision.
 
 ## Limits
 

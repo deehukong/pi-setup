@@ -2,7 +2,7 @@
 
 A personal, portable development environment built on upstream [Pi](https://pi.dev) and [pi-subagents](https://github.com/nicobailon/pi-subagents). Previously `pi-model-tiers`; existing clones can [update their remote](docs/migration.md#existing-clones) without recloning.
 
-**Available in M2:** resumable bootstrap, static and fresh-runtime diagnostics, and the original tier CLI. [model-tiers.json](model-tiers.json) controls startup and role models, thinking levels and context limits. Portable prompt migration, managed workflows and upgrades are not included yet.
+**M3 adds portable prompts and skills** to resumable bootstrap, static and fresh-runtime diagnostics, and the original tier CLI. [model-tiers.json](model-tiers.json) controls startup and role models, thinking levels and context limits. Managed workflows and upgrades are not included.
 
 [Architecture](ARCHITECTURE.md) · [Decisions](DECISIONS.md) · [Baseline and gaps](docs/baseline.md) · [Migration](docs/migration.md) · [Milestones](MILESTONES.md) · [Agent instructions](AGENTS.md)
 
@@ -34,6 +34,23 @@ npm run check                  # legacy catalog-aware tier check
 `--runtime` checks the extension origin, active tool, doctor command, supervisor, context windows and effective child models and thinking using `pi-subagents/preflight`. It rejects shadowed built-in roles even when their model settings match. It launches no child and sends no model request. It runs outside any project, not in the calling session. Pi can initialize local files, and installed extensions execute with your privileges: offline mode is not a sandbox. Optional web access for Researcher and Evidence Auditor needs [separate setup](https://github.com/nicobailon/pi-subagents/blob/main/docs/agents.md#web-research-prerequisites); package presence does not establish child web access.
 
 Always delegate with `agentScope: "user"`. Use the bundled Reviewer, Worker and Scout. Never create temporary project agents to fix discovery. If this check finds the built-ins but a running session lists only Planner, restart Pi with the same executable and target, start a new chat and check `/subagents-doctor` and `/subagents-models`. Check for an example `subagent` extension or a host with a different tool registry. Do not disable trust confirmations. See [M2 verification](docs/m2-verification.md).
+
+## Portable resources
+
+The registered checkout supplies one read-only Planner, two prompt templates and two skills. No global instructions, example extensions or copies of upstream agents are installed. After an approved bootstrap, restart Pi in a new session. Example requests:
+
+```text
+/implement Add validation for empty input and a regression test
+/milestone Complete the approved import milestone only
+/skill:change-verification Check the current change against the acceptance criteria
+/skill:milestone-handoff Summarize where the interrupted milestone stopped
+```
+
+These are **instructions, not executable gates**. They do not grant permission to run unapproved checks, change a machine or publish code. Project requirements still belong in each project.
+
+**Upgrading a registered checkout?** Review the changes before reloading: Pi reads local packages directly. Run `node bin/pi-setup.mjs bootstrap --dry-run` first. M3 changes the verification fingerprint, so even an existing M2 installation can report pending. An overlapping conventional user prompt or skill blocks bootstrap, even if identical. Do not delete it or use `--adopt` to resolve the conflict. Follow [resource migration](docs/migration.md#portable-resource-migration). A previously seeded user Planner can continue to shadow the package with a warning.
+
+`npm run doctor -- --runtime` checks the four effective commands against the checkout in a fresh **user** session. A trusted project's overrides can still win inside that project. Check the actual session separately before relying on the commands. See [M3 verification](docs/m3-verification.md).
 
 ## Change a tier
 
@@ -82,4 +99,4 @@ node apply-tiers.mjs --agent-dir "$HOME/.pi/agent" --apply
 
 ## Tests
 
-Run `npm test` for isolated synthetic cases. See [real upstream smoke instructions](docs/m2-verification.md) for the separate offline test with pinned packages.
+Run `npm test` for isolated synthetic cases. See [M3 verification](docs/m3-verification.md) for the separate offline smoke and resource precedence tests with pinned upstream packages.

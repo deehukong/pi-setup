@@ -5,7 +5,12 @@
   "description": "Portable personal Pi environment with tier-based model routing for Pi and pi-subagents",
   "type": "module",
   "engines": { "node": ">=22.19.0" },
-  "pi": { "extensions": [], "skills": [], "prompts": [], "themes": [] },
+  "pi": {
+    "extensions": [],
+    "skills": ["./skills/change-verification", "./skills/milestone-handoff"],
+    "prompts": ["./prompts/implement.md", "./prompts/milestone.md"],
+    "themes": []
+  },
   "pi-subagents": { "agents": ["./agents"] },
   "scripts": {
     "bootstrap": "node bin/pi-setup.mjs bootstrap",

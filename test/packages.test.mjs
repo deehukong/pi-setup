@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
+import {cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {homedir, tmpdir} from 'node:os';
 import {join, relative} from 'node:path';
 import test from 'node:test';
@@ -75,6 +75,12 @@ test('inspectPackages blocks competing sources, filters and stale examples witho
 
 test('moving an arbitrarily named managed checkout does not register a second copy', t => {
   const {checkout,dir,seed,settings} = fixture(t);
+  const home = process.env.HOME;
+  process.env.HOME = join(dir,'..');
+  t.after(()=>{ if (home === undefined) delete process.env.HOME; else process.env.HOME = home; });
+  for (const item of ['agents','prompts','skills','package.json']) {
+    cpSync(join(import.meta.dirname,'..',item),join(checkout,item),{recursive:true});
+  }
   mkdirSync(join(dir,'pi-setup'),{recursive:true});
   const tiers = {solo:{model:'test/small',contextWindow:10000,roles:{high:['supervisor']}}};
   const guard = registration({dir,checkout,version,tiers});

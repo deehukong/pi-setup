@@ -4,6 +4,7 @@ import {createInterface} from 'node:readline/promises';
 import {parseArgs} from 'node:util';
 import {checkout,pins,plan,prepare,verify} from '../lib/bootstrap.mjs';
 import {parseObject} from '../lib/json.mjs';
+import {portableCommands} from '../lib/resources.mjs';
 import {readUtf8,targetDirectory} from '../lib/transactions.mjs';
 
 function report({dir,adopt}, {pi,packages,tierPlan,guard}) {
@@ -16,6 +17,7 @@ function report({dir,adopt}, {pi,packages,tierPlan,guard}) {
     console.log(`${action}: npm:${pins.subagents.package}@${pins.subagents.version}`);
   }
   console.log(`Checkout: ${packages.registered ? 'registered' : 'register as a local Pi package'}`);
+  console.log(`Portable commands: ${portableCommands.map(({name})=>`/${name}`).join(', ')} (origins unverified until runtime check).`);
   console.log(packages.web ? 'Optional web package declared; child tools unverified.' : 'WARN optional web research requires pi-web-access.');
   console.log(`Tier files: ${tierPlan.files.join(', ') || 'unchanged'}; ownership: ${tierPlan.receiptChanged ? 'pending' : 'unchanged'}`);
   if (adopt) console.log('Adoption requested: include matching unmanaged tier settings.');

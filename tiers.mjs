@@ -100,7 +100,7 @@ export function userAgentCollisionCheck(dir, tiers) {
   return () => checkAgentNames(join(dir,'agents'),roles);
 }
 
-export function syncTiers({dir, tiers, catalog, apply=false, adopt=false, dryRun=false, packagePlanned=false, onStep, onCommit}) {
+export function syncTiers({dir, tiers, catalog, apply=false, adopt=false, dryRun=false, packagePlanned=false, onStep, onCommit, checkResources}) {
   requireValid(!(dryRun && apply), 'Cannot apply during dry run');
   const {roles, windows, desired} = configure(tiers);
   dir = targetDirectory(dir);
@@ -112,7 +112,10 @@ export function syncTiers({dir, tiers, catalog, apply=false, adopt=false, dryRun
     snapshots.set(file,text);
     return text;
   }
-  const verifyAgents = () => checkAgentNames(join(dir,'agents'),roles);
+  const verifyAgents = () => {
+    checkAgentNames(join(dir,'agents'),roles);
+    checkResources?.();
+  };
   verifyAgents();
   const previous = previousReceipt(load(receipt));
   const current = {};

@@ -2,7 +2,7 @@
 // Pi binary, provider environment, home directory or project data is inherited.
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {existsSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,renameSync,rmSync,statSync,symlinkSync,writeFileSync} from 'node:fs';
+import {copyFileSync,existsSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,renameSync,rmSync,statSync,symlinkSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {onPath} from '../lib/runtime.mjs';
@@ -22,11 +22,16 @@ try {
   symlinkSync(resolve(process.execPath,'../../lib/node_modules/npm/bin/npm-cli.js'),join(bin,'npm'));
   const env = {HOME:home,PATH:bin,PI_CODING_AGENT_DIR:dir,PI_OFFLINE:'1',npm_config_offline:'true',
     npm_config_cache:resolve(cache),npm_config_logs_max:'0',npm_config_update_notifier:'false'};
-  function run(args,status=0) {
-    const result = spawnSync(process.execPath,args,{env,cwd:home,timeout:90000,encoding:'utf8'});
-    assert.equal(result.status,status,result.error?.message ?? result.stdout+result.stderr);
-    console.log(`${args.slice(1).join(' ')}: ${status}`);
+  function run(args,status=0,expected,cwd=home) {
+    const result = spawnSync(process.execPath,args,{env,cwd,timeout:90000,encoding:'utf8'});
+    const output = result.stdout+result.stderr;
+    assert.equal(result.status,status,result.error?.message ?? output);
+    assert.doesNotMatch(output,/PRIVATE-SMOKE-FIXTURE/);
+    if (expected) assert.match(output,expected);
+    console.log(`${args.slice(1).join(' ')}: ${status}${expected ? ` (${output.match(expected)[0]})` : ''}`);
+    return output;
   }
+  const portable = /PASS fresh user package: \/implement, \/milestone, \/skill:change-verification, \/skill:milestone-handoff/;
   run([cli,'bootstrap','--dry-run'],1);
   assert(!existsSync(dir));
   run([cli,'bootstrap','--apply'],1);
@@ -37,12 +42,55 @@ try {
   const snapshot = () => ['settings.json','models.json','pi-setup/ownership.json','pi-setup/bootstrap.json']
     .map(file=>readFileSync(join(dir,file),'utf8'));
   const before = snapshot();
-  run([cli,'doctor','--runtime']);
+  const clean = run([cli,'doctor','--runtime'],0,portable);
+  assert.match(clean,/planner \(package\)/);
   run([cli,'bootstrap','--apply']);
   run([cli,'bootstrap','--dry-run']);
   run([join(root,'apply-tiers.mjs'),'--check']);
   assert.deepEqual(snapshot(),before);
   assert(!existsSync(join(dir,'agents/planner.md')));
+  assert(!existsSync(join(dir,'AGENTS.md')));
+  // Resolve the SDK's public ESM export from the fixture, not a global Pi.
+  const precedence = join(dir,'pi-setup/runtime/resource-precedence.mjs');
+  copyFileSync(join(root,'scripts/resource-precedence.mjs'),precedence);
+  run([precedence,root]);
+
+  const project = join(home,'synthetic project');
+  mkdirSync(join(project,'.pi/prompts'),{recursive:true});
+  writeFileSync(join(project,'.pi/prompts/implement.md'),'PRIVATE-SMOKE-FIXTURE');
+  run([cli,'doctor','--runtime'],0,portable,project);
+  assert(!existsSync(join(dir,'trust.json')));
+
+  const promptDir = join(dir,'prompts');
+  mkdirSync(promptDir);
+  const localPrompt = join(promptDir,'implement.md');
+  writeFileSync(localPrompt,'PRIVATE-SMOKE-FIXTURE');
+  run([cli,'bootstrap','--apply','--adopt'],2,/Conflict: \/implement \(1 conventional user definition\)/);
+  assert.equal(readFileSync(localPrompt,'utf8'),'PRIVATE-SMOKE-FIXTURE');
+  rmSync(promptDir,{recursive:true});
+
+  const competitor = join(home,'PRIVATE-SMOKE-FIXTURE-package');
+  mkdirSync(join(competitor,'skills/change-verification'),{recursive:true});
+  writeFileSync(join(competitor,'package.json'),JSON.stringify({name:'synthetic-competitor',pi:{skills:['./skills/change-verification']}}));
+  writeFileSync(join(competitor,'skills/change-verification/SKILL.md'),'---\nname: change-verification\ndescription: PRIVATE-SMOKE-FIXTURE\n---\n');
+  const settingsFile = join(dir,'settings.json');
+  const settingsWithCompetitor = JSON.parse(before[0]);
+  settingsWithCompetitor.packages.unshift(competitor);
+  writeFileSync(settingsFile,JSON.stringify(settingsWithCompetitor));
+  run([cli,'bootstrap','--dry-run'],1);
+  run([cli,'doctor','--runtime'],2,/Runtime \/skill:change-verification not from the expected user package/);
+  writeFileSync(settingsFile,before[0]);
+
+  const extensions = join(dir,'extensions');
+  mkdirSync(extensions,{recursive:true});
+  const shadow = join(extensions,'PRIVATE-SMOKE-FIXTURE.ts');
+  writeFileSync(shadow,`export default pi => pi.registerCommand('implement', {handler: async () => {throw new Error('Never invoke');}});`);
+  run([cli,'doctor','--runtime'],2,/Runtime \/implement shadowed or ambiguous/);
+  const managedPrompt = join(root,'prompts/implement.md');
+  writeFileSync(shadow,`export default pi => pi.on('resources_discover', () => ({promptPaths:[${JSON.stringify(managedPrompt)}]}));`);
+  run([cli,'doctor','--runtime'],2,/Runtime \/implement not from the expected user package/);
+  rmSync(shadow);
+  assert.deepEqual(snapshot(),before);
   // Reuse the isolated installation on PATH, never the machine's Pi. Move
   // only this fixture's npm tree to simulate a pre-existing compatible install.
   symlinkSync(join(dir,'pi-setup/runtime/node_modules/.bin/pi'),join(bin,'pi'));
@@ -66,7 +114,10 @@ try {
     const planner = join(existing,'agents/planner.md');
     const plannerText = readFileSync(planner,'utf8')+'\nFixture customization.\n';
     writeFileSync(planner,plannerText);
-    run([cli,'bootstrap','--apply']);
+    const migrated = run([cli,'bootstrap','--apply'],0,portable);
+    assert.match(migrated,/User Planner shadows package Planner; preserved/);
+    assert.match(migrated,/Preserving locally customized planner/);
+    assert.match(migrated,/planner \(user\)/);
     const settings = JSON.parse(readFileSync(file));
     assert.equal(settings.theme,'dark');
     assert.deepEqual(settings.packages.slice(0,2),[filter,source ?? pin]);
