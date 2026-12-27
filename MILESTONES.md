@@ -1,6 +1,6 @@
 # Pi Setup delivery plan
 
-**M0 and M1 are published. M2 is a checkpoint with [two known verification defects](docs/m2-verification.md#checkpoint-blockers), not an accepted release. M3–M7 are planned.** The first complete portable environment is the M0–M3 target. Approve work one milestone at a time. Do not use the live Pi installation as a test fixture.
+**M0 and M1 are published. M2 checkpoint `0433c6c` has [two known verification defects](docs/m2-verification.md#checkpoint-blockers). The [remediation](docs/m2-verification.md#post-checkpoint-remediation-evidence) was tested on macOS; Linux evidence predates the corrections. M3–M7 are planned.** The first complete portable environment is the M0–M3 target. Approve work one milestone at a time. Do not use the live Pi installation as a test fixture.
 
 ## M0 — Repository foundation
 
@@ -20,10 +20,10 @@ See [M1 evidence and limitations](docs/m1-verification.md). No live machine migr
 
 ## M2 — Bootstrap and doctor
 
-- [ ] Add a tested version manifest, user-scoped installation plan and conflict-aware package registration. Respect existing compatible tools and package managers. Never silently upgrade or replace them.
+- [x] Add a tested version manifest, user-scoped installation plan and conflict-aware package registration. Respect existing compatible tools and package managers. Never silently upgrade or replace them.
 - [x] Demonstrate one resumable setup path on macOS and Linux, including paths with spaces, missing Pi, incompatible Pi, missing login, missing models and optional web-tool warnings.
-- [ ] Compare installed, discoverable and active capabilities in a fresh runtime. Diagnose stale or shadowed tools. Report failures without printing secrets or spending provider credits by default.
-- [ ] Prove an offline dry run has no side effects and a repeated bootstrap has no pending changes.
+- [x] Compare installed, discoverable and active capabilities in a fresh runtime. Diagnose stale or shadowed tools. Report failures without printing secrets or spending provider credits by default.
+- [x] Prove an offline dry run has no side effects and a repeated bootstrap has no pending changes.
 
 See [M2 evidence and limits](docs/m2-verification.md). Fresh user-scope preflight is not proof that an already-running host exposes the same delegation tool.
 

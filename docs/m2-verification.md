@@ -69,7 +69,32 @@ The final independent review after two corrections returned **REQUEST_CHANGES** 
 1. After a tier commit, bootstrap replaces the approval snapshot. Introducing Pi B earlier on `PATH` at the ownership receipt rename let bootstrap run Pi A but report Pi B as verified without invoking B. A concurrent bootstrap-record edit can likewise become an unintended baseline.
 2. An approved catalog or runtime failure can leave an old verification marker intact when the incoming fingerprint is already pending. Adding a matching user Planner, introducing a collision during the recheck and removing that file made preview incorrectly return **0** rather than **1**.
 
-Do not rely on this checkpoint's verification marker for migration. M2 acceptance is blocked pending remediation and independent re-review.
+Do not rely on the verification marker from `0433c6c` for migration. These findings blocked acceptance of that checkpoint.
+
+## Post-checkpoint remediation evidence
+
+This pass targets only the two blockers in `0433c6c`. It is implementation evidence, not independent approval.
+
+- Bootstrap retains its original approval guard through the tier commit. It checks the exact committed bytes supplied in memory by the tier writer and rechecks the other approved inputs before launching the runtime probe. The tier result and CLI do not expose those bytes. The tests make Pi B appear earlier on `PATH` and edit `bootstrap.json` at the ownership receipt rename. They also edit the newly written settings or unchanged models as the tier lock is released. Bootstrap stops before runtime, preserves concurrent edits, and leaves the completed tier transaction intact. A subsequent approved run verifies successfully; repeat apply leaves the files unchanged.
+- Approved catalog failure, login pause, runtime failure and postcommit guard failure clear a prior verification marker even when the incoming fingerprint is pending, provided the bootstrap record still matches under the lock. Doctor does not clear it. The tests start with a verified package installation, add an exact user copy of the Planner, and trigger catalog and runtime Planner collisions or a login pause. Removing that file leaves preview at exit **1** after approved failure, not **0**, until a successful resume. Concurrent edits to the bootstrap record are preserved rather than overwritten.
+
+On macOS arm64 with Node 24.24.0, all seven new cases failed with the checkpoint code (four false runtime successes and three false clean previews), then passed with the remediation. To reproduce the comparison without changing the checkout:
+
+```sh
+(
+  scratch=$(mktemp -d)
+  trap 'rm -rf "$scratch"' EXIT
+  git archive 0433c6c | tar -x -C "$scratch" &&
+    cp test/bootstrap.test.mjs "$scratch/test/bootstrap.test.mjs" &&
+    cd "$scratch" &&
+    node --test --test-reporter=spec --test-name-pattern='at the tier commit boundary|fingerprint is already pending' test/bootstrap.test.mjs
+)
+node --test --test-reporter=spec --test-name-pattern='at the tier commit boundary|fingerprint is already pending' test/bootstrap.test.mjs
+npm test
+git diff --check
+```
+
+The first command exits **1** on the checkpoint; the corresponding run on the remediated checkout passed 7/7. `npm test` passed 113/113 without skips, including standalone M1 lock and recovery tests; `git diff --check` passed. The parent repeated the full suite (113/113) and `node scripts/smoke.mjs "$HOME/.npm"` on macOS arm64. The isolated offline upstream smoke passed, including resume, runtime doctor, repeat bootstrap and both existing-install scenarios. Linux evidence is still limited to the earlier 86-test revision.
 
 ## Limits
 

@@ -73,6 +73,38 @@ else if (args[0]==='install') {
 } else process.exit(3);
 `;
 
+// Inject at the same rename boundary used by the recovery crash fixture.
+const tierCommitInjection = `
+import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+import {join} from 'node:path';
+const {MODE, FIXTURE_DIR:dir, HOME:home} = process.env;
+const receipt = join(dir,'pi-setup/ownership.json');
+const lock = join(dir,'pi-setup/lock');
+const rename = fs.renameSync;
+let published = false;
+fs.renameSync = (source,dest) => {
+  rename(source,dest);
+  if (dest === receipt) {
+    published = true;
+    if (MODE === 'tier-commit-earlier-pi') {
+      fs.mkdirSync(join(home,'earlier'));
+      const pi = join(home,'earlier/pi');
+      fs.copyFileSync(join(home,'tools/pi'),pi);
+      fs.appendFileSync(pi,'\\n// earlier Pi\\n');
+    }
+    if (MODE === 'tier-commit-record') fs.appendFileSync(join(dir,'pi-setup/bootstrap.json'),'\\n');
+  }
+  // Let the tier transaction finish checking its outputs before editing them.
+  if (published && source === lock) {
+    published = false;
+    if (MODE === 'tier-commit-settings') fs.appendFileSync(join(dir,'settings.json'),'\\n');
+    if (MODE === 'tier-commit-models') fs.appendFileSync(join(dir,'models.json'),'\\n');
+  }
+};
+syncBuiltinESMExports();
+`;
+
 function fixture(t,folder='agent dir') {
   const home = mkdtempSync(join(tmpdir(),'pi setup '));
   t.after(() => rmSync(home,{recursive:true,force:true}));
@@ -86,9 +118,12 @@ function fixture(t,folder='agent dir') {
   const tool = () => install('pi',fakePi);
   const calls = () => existsSync(trace) ? readFileSync(trace,'utf8').trim().split('\n').map(line=>JSON.parse(line)) : [];
   const run = (args, mode='normal', path) => {
-    const r = spawnSync(process.execPath,[cli,...args,'--config',config,'--agent-dir',dir],{
-      cwd:home,encoding:'utf8',timeout:12000,env:{HOME:home,PATH:path ?? bin,PATH_HELPER:path ? '1' : '',
-        TRACE:trace,MODE:mode,PI_CODING_AGENT_DIR:join(home,'wrong target')}
+    const atCommit = mode.startsWith('tier-commit-');
+    const preload = atCommit ? ['--import',`data:text/javascript;base64,${Buffer.from(tierCommitInjection).toString('base64')}`] : [];
+    const r = spawnSync(process.execPath,[...preload,cli,...args,'--config',config,'--agent-dir',dir],{
+      cwd:home,encoding:'utf8',timeout:12000,env:{HOME:home,PATH:path ?? (atCommit ? `${join(home,'earlier')}:${bin}` : bin),
+        PATH_HELPER:path ? '1' : '',TRACE:trace,MODE:mode,FIXTURE_DIR:join(realpathSync.native(home),folder),
+        PI_CODING_AGENT_DIR:join(home,'wrong target')}
     });
     assert.equal(r.error,undefined);
     const text = r.stdout+r.stderr;
@@ -442,9 +477,86 @@ for (const stage of ['catalog','runtime']) {
     assert.equal(run(apply).status,0);
     const record = join(dir,'pi-setup/bootstrap.json');
     const original = readFileSync(record,'utf8');
+    mkdirSync(join(dir,'agents'),{recursive:true});
+    writeFileSync(join(dir,'agents/planner.md'),readFileSync(join(checkout,'agents/planner.md')));
+    assert.equal(run(['bootstrap','--dry-run']).status,1);
     const result = run(apply,`${stage}-planner-collision-with-record-edit`);
     assert.equal(result.status,2,result.text);
     assert.equal(readFileSync(record,'utf8'),original+'\n');
+  });
+}
+
+for (const scenario of ['earlier-pi','record','settings','models']) test(`bootstrap rejects ${scenario} drift at the tier commit boundary`, t => {
+  const {home,dir,tool,run,calls,seed,settings} = fixture(t);
+  tool();
+  seed({defaultModel:'deep',theme:'SENSITIVE-MARKER'});
+  assert.equal(run(apply).status,0);
+  const ownership = join(dir,'pi-setup/ownership.json');
+  const record = join(dir,'pi-setup/bootstrap.json');
+  const models = join(dir,'models.json');
+  const beforeOwnership = readFileSync(ownership,'utf8');
+  const beforeRecord = readFileSync(record,'utf8');
+  const beforeModels = readFileSync(models,'utf8');
+  assert.match(JSON.parse(beforeRecord).verified,/^[0-9a-f]{64}$/);
+  // This initially matching setting stayed unowned; its deletion allows a
+  // second commit, with new settings and ownership but unchanged models.
+  const pendingSettings = settings();
+  delete pendingSettings.defaultModel;
+  seed(pendingSettings);
+  const from = calls().length;
+  const failed = run(apply,`tier-commit-${scenario}`);
+  assert.equal(failed.status,2,failed.text);
+  assert.match(failed.text,/changed; inspect the target and preview again/);
+  assert.doesNotMatch(failed.text,/PASS fresh runtime/);
+  const attempt = calls().slice(from);
+  assert.equal(attempt.length,2);
+  assert.deepEqual(attempt[0],['--version']);
+  assert(attempt[1].includes('--list-models'));
+  assert.notEqual(readFileSync(ownership,'utf8'),beforeOwnership);
+  assert.equal(settings().defaultModel,'deep');
+  if (scenario==='earlier-pi') assert.match(readFileSync(join(home,'earlier/pi'),'utf8'),/\/\/ earlier Pi/);
+  assert.equal(readFileSync(models,'utf8'),beforeModels+(scenario==='models'?'\n':''));
+  if (scenario==='settings') assert.match(readFileSync(join(dir,'settings.json'),'utf8'),/\n\n$/);
+  if (scenario==='record') assert.equal(readFileSync(record,'utf8'),beforeRecord+'\n');
+  else assert.deepEqual(JSON.parse(readFileSync(record,'utf8')),{...JSON.parse(beforeRecord),verified:null});
+  for (const name of ['lock','pending.json']) assert(!existsSync(join(dir,'pi-setup',name)));
+  assert.equal(run(['bootstrap','--dry-run']).status,1);
+  const resumed = run(apply);
+  assert.equal(resumed.status,0,resumed.text);
+  const files = [ownership,record,models,join(dir,'settings.json')];
+  const snapshot = files.map(file=>readFileSync(file,'utf8'));
+  assert.equal(run(apply).status,0);
+  assert.equal(run(['bootstrap','--dry-run']).status,0);
+  assert.deepEqual(files.map(file=>readFileSync(file,'utf8')),snapshot);
+});
+
+for (const [mode,status] of [['catalog-planner-collision',2],['runtime-planner-collision',2],['login',1]]) {
+  test(`approved ${mode} clears an earlier verification while the fingerprint is already pending`, t => {
+    const {tool,run,dir} = fixture(t);
+    tool();
+    assert.equal(run(apply).status,0);
+    const local = join(dir,'agents/planner.md');
+    const record = join(dir,'pi-setup/bootstrap.json');
+    const original = readFileSync(record,'utf8');
+    const template = readFileSync(join(checkout,'agents/planner.md'));
+    assert.match(JSON.parse(original).verified,/^[0-9a-f]{64}$/);
+    mkdirSync(join(dir,'agents'),{recursive:true});
+    for (const [args,pending] of [[probe,0],[apply,1]]) {
+      writeFileSync(local,template);
+      assert.equal(run(['bootstrap','--dry-run']).status,1);
+      const result = run(args,mode);
+      assert.equal(result.status,status,result.text);
+      assert.doesNotMatch(result.text,/PASS fresh runtime/);
+      if (status===2) assert.equal(readFileSync(local,'utf8'),'---\nname: scout\n---\n');
+      else assert.deepEqual(readFileSync(local),template);
+      if (!pending) assert.equal(readFileSync(record,'utf8'),original);
+      rmSync(local);
+      const preview = run(['bootstrap','--dry-run']);
+      assert.equal(preview.status,pending,preview.text);
+      if (pending) assert.deepEqual(JSON.parse(readFileSync(record,'utf8')),{...JSON.parse(original),verified:null});
+    }
+    assert.equal(run(apply).status,0);
+    assert.equal(run(['bootstrap','--dry-run']).status,0);
   });
 }
 

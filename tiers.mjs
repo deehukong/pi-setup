@@ -100,7 +100,7 @@ export function userAgentCollisionCheck(dir, tiers) {
   return () => checkAgentNames(join(dir,'agents'),roles);
 }
 
-export function syncTiers({dir, tiers, catalog, apply=false, adopt=false, dryRun=false, packagePlanned=false, onStep}) {
+export function syncTiers({dir, tiers, catalog, apply=false, adopt=false, dryRun=false, packagePlanned=false, onStep, onCommit}) {
   requireValid(!(dryRun && apply), 'Cannot apply during dry run');
   const {roles, windows, desired} = configure(tiers);
   dir = targetDirectory(dir);
@@ -157,5 +157,7 @@ export function syncTiers({dir, tiers, catalog, apply=false, adopt=false, dryRun
   const next = {version:1,transaction:randomUUID(),plannerSeeded,leaves};
   changes.set(receipt,JSON.stringify(next,null,2)+'\n');
   const backup = commit(dir,snapshots,changes,verifyAgents,onStep);
+  // Hand exact committed values to bootstrap in memory, not in the public result.
+  onCommit?.(changes);
   return {files,notices,receiptChanged,backup};
 }
