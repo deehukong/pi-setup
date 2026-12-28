@@ -4,6 +4,7 @@ import {readFileSync, realpathSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {join, sep} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
+import {isDeepStrictEqual as equal} from 'node:util';
 import {CONFIG_DIR_NAME, VERSION, getAgentDir, type ExtensionAPI, type ExtensionContext} from '@earendil-works/pi-coding-agent';
 import {isKeyRepeat, truncateToWidth, visibleWidth} from '@earendil-works/pi-tui';
 import {usesCheckout} from '../lib/packages.mjs';
@@ -14,9 +15,11 @@ import {ChildNotDispatchedError, childSpec, implement} from '../workflows/implem
 import {continuousMilestone, milestone, resumeMilestone} from '../workflows/milestone.mjs';
 import {milestoneId} from '../workflows/milestone-plan.mjs';
 import {maxCorrections} from '../workflows/milestone-state.mjs';
+import {parallelMilestone} from '../workflows/parallel.mjs';
 import {plan, plannerSpec} from '../workflows/planning.mjs';
 import {verify, review} from '../workflows/standalone.mjs';
 import {workflowStatus} from '../workflows/status.mjs';
+import {parallelDispatchGuard, parallelMilestoneArgs, requireNativeParallelLayout, verifiedParallelChildren, verifiedParallelReviewer} from './parallel-evidence.mjs';
 import {correlateWorkflow, isRunId, readWorkflowArtifact, requireEvidence, verifiedChild, workflowRpc} from './workflow-rpc.mjs';
 
 function configJson(read:() => string, label:string) {
@@ -34,6 +37,7 @@ const stageMs = 15 * 60 * 1000;
 const dialogMs = 120000;
 const sessionRequired = 'Use an idle, persisted Pi session at the trusted canonical Git project root';
 const standaloneProfileOption = '[--profile node|python|go]';
+const parallelMilestoneUsage = '/pi-milestone <id> --parallel <id1>,<id2>';
 const continuousMilestoneUsage = '/pi-milestone <id> --continuous <id1,id2[,id3[,id4]]> --max-attempts <A> --max-tokens <T>';
 const continuousMilestoneBlockedReasons = new Set([
   'checkpoint_unavailable', 'child_evidence_uncertain', 'child_not_dispatched', 'corrections_exhausted', 'interrupted',
@@ -49,12 +53,13 @@ const managedHelp = [
   '/pi-implement <task-id> <requirements> — Confirm a standalone task. Its ID is single-use; standalone tasks cannot be resumed.',
   '/pi-milestone <milestone-id> <next-task-id> — Confirm one task from a committed plan. Start clean with the report ignored and absent.',
   `${continuousMilestoneUsage} — Separately confirm the exact next 2–4 tasks and limits for this invocation only. The reported-token limit is not a spend cap.`,
+  `${parallelMilestoneUsage} — Confirm the whole two-task, dependency-free plan. One isolated native Worker per task, then integrated checks and review. Not resumable. Native capture may leave staged files in retained child worktrees.`,
   '/pi-resume <milestone-id> — Confirm the next task at a verified pause. Keep prior changes unstaged and uncommitted; use the same checkout, agent directory and remaining correction budget.',
   `/pi-verify ${standaloneProfileOption} — Confirm one fixed check (Node by default). No model calls.`,
   `/pi-review ${standaloneProfileOption} [focus] — Confirm checks (Node by default) and one independent read-only review of existing changes. No fixes, retries or implementation approval.`,
   '/pi-audit [focus] — Confirm a read-only audit of a clean checkout. Findings and assumptions are private; the latest report is usable only in this session.',
   '/pi-revise <audit-id> <numbers> — Select verified findings, e.g. 1,3. Separately confirm the exact scope; one single-use batch per HEAD, with no automatic resume.',
-  'Help and status make no model calls. Planning, review, audit and execution can incur model charges and disclose project context; do not include secrets. Tests run project code with your privileges. Only implementation, milestone execution and selected revisions authorize a Worker to edit. No automatic staging, commits, or publication.',
+  'Help and status make no model calls. Planning, review, audit and execution can incur model charges and disclose project context; do not include secrets. Tests run project code with your privileges. Only implementation, milestone execution and selected revisions authorize a Worker to edit. No automatic staging of the source checkout. No automatic commits or publication.',
   'If blocked, preserve changes, private records and claims. Inspect native receipts privately; never clear a claim or replay uncertain work.'
 ].join('\n');
 const plannerTools = ['read', 'grep', 'find', 'ls'];
@@ -62,7 +67,9 @@ const readTools = [...plannerTools, 'contact_supervisor'];
 const roleTools = {worker:[...readTools, 'bash', 'edit', 'write'], reviewer:[...readTools, 'watchdog_diff'], planner:plannerTools};
 type Role = keyof typeof roleTools;
 type Spec = {key:string, agent:Role, task:string, outputSchema:object};
+type IsolatedSpec = Spec & {agent:'worker', agentScope:'user', context:'fresh', output:false, worktree:true, baseRef:'HEAD'};
 type RoleApproval = Awaited<ReturnType<typeof preflight>>;
+type ParallelPairIdentity = ReturnType<typeof verifiedParallelChildren>['identity'];
 type AuditFinding = Readonly<{path:string, line:number, problem:string, fix:string, files:readonly string[]}>;
 type AuditReport = Readonly<{id:string, revision:string, focus:string, findings:readonly AuditFinding[], assumptions:readonly string[]}>;
 type AuditSessionGuard = {current:() => void, check:() => void};
@@ -140,7 +147,8 @@ function requireLocalRole(apis: APIs, pi: ExtensionAPI, ctx: ExtensionContext, r
 }
 
 async function preflight(apis: APIs, pi: ExtensionAPI, ctx: ExtensionContext, spec: Spec): Promise<{
-  definitionDigest:string, launchContractDigest:string, model:{provider:string, model:string}, selection:string, thinking:string | undefined
+  definitionDigest:string, launchContractDigest:string, model:{provider:string, model:string}, selection:string, thinking:string | undefined,
+  capabilitySources:string[], runtimeExtensions:string[]
 }> {
   const plannerPath = requireLocalRole(apis, pi, ctx, spec.agent);
   const sessionId = ctx.sessionManager.getSessionId();
@@ -181,15 +189,19 @@ async function preflight(apis: APIs, pi: ExtensionAPI, ctx: ExtensionContext, sp
     candidate.id === selected.id && candidate.api === selected.api)) {
     throw new Error(`No available physical model for ${spec.agent}; check the configured model`);
   }
-  return {definitionDigest:agent.definitionDigest, launchContractDigest, model:{provider:selected.provider, model:selected.id}, selection:model, thinking};
+  return {definitionDigest:agent.definitionDigest, launchContractDigest, model:{provider:selected.provider, model:selected.id}, selection:model, thinking,
+    capabilitySources:tools.capabilityCeiling?.sources ?? [], runtimeExtensions:tools.runtimeExtensions};
 }
 
-async function launchStage({apis, pi, ctx, spec, approved, signal, completionEvent, trackDispatch, assertSession, verifyDispatch,
-  notifyChildFailure = true}: {
-  apis:APIs, pi:ExtensionAPI, ctx:ExtensionContext, spec:Spec, approved:RoleApproval, signal:AbortSignal,
+async function launchStage({apis, pi, ctx, specs, approved, signal, completionEvent, trackDispatch, assertSession, verifyDispatch,
+  parallelHead, parallelPair, measureUsage = verifyDispatch !== undefined, notifyChildFailure = true}: {
+  apis:APIs, pi:ExtensionAPI, ctx:ExtensionContext, specs:Spec[], approved:RoleApproval, signal:AbortSignal,
   completionEvent:string, trackDispatch:(requestId:string, runId?:string) => void, assertSession?:() => void,
-  verifyDispatch?:() => void, notifyChildFailure?:boolean
+  verifyDispatch?:() => void, parallelHead?:string, parallelPair?:ParallelPairIdentity, measureUsage?:boolean, notifyChildFailure?:boolean
 }) {
+  const [spec] = specs;
+  const parallel = parallelHead !== undefined;
+  const guardedParallelStage = parallel || parallelPair !== undefined;
   let runId: string | undefined;
   let mayHaveSent = false;
   let cap: ReturnType<typeof restrict> | undefined;
@@ -201,10 +213,16 @@ async function launchStage({apis, pi, ctx, spec, approved, signal, completionEve
     const sessionId = ctx.sessionManager.getSessionId();
     const cwd = ctx.cwd;
     cap = restrict(apis, sessionId, spec.agent);
-    const current = await preflight(apis, pi, ctx, spec);
-    requireEvidence(current.definitionDigest === approved.definitionDigest && current.selection === approved.selection &&
-      current.thinking === approved.thinking && ctx.isProjectTrusted() && ctx.sessionManager.getSessionId() === sessionId,
-      `Approved ${spec.agent} launch contract changed`);
+    const current = [];
+    for (const child of specs) {
+      assertSession?.();
+      const resolved = await preflight(apis, pi, ctx, child);
+      requireEvidence(resolved.definitionDigest === approved.definitionDigest && resolved.selection === approved.selection &&
+        resolved.thinking === approved.thinking && ctx.isProjectTrusted() && ctx.sessionManager.getSessionId() === sessionId &&
+        (!guardedParallelStage || (equal(resolved.capabilitySources,approved.capabilitySources) &&
+          equal(resolved.runtimeExtensions,approved.runtimeExtensions))), `Approved ${child.agent} launch contract changed`);
+      current.push({key:child.key, ...resolved});
+    }
     signal = AbortSignal.any([signal, AbortSignal.timeout(stageMs + 15000)]);
     signal.throwIfAborted();
     const requestId = randomUUID();
@@ -212,7 +230,8 @@ async function launchStage({apis, pi, ctx, spec, approved, signal, completionEve
     // Review changes are child task context inside the trusted resource, never
     // public RPC args. Encode as JS data, not as instructions or shell source.
     const encode = (value:unknown) => JSON.stringify(value).replace(/[\u2028\u2029]/g, c => c==='\u2028'?'\\u2028':'\\u2029');
-    const script = `return await runs.run(${encode(spec.key)}, ${encode(launchParams(spec, cwd))});`;
+    const script = parallel ? `return await runs.all(${encode(specs.map(child => ({key:child.key, ...launchParams(child, cwd),
+      worktree:true, baseRef:'HEAD'})))});` : `return await runs.run(${encode(spec.key)}, ${encode(launchParams(spec, cwd))});`;
     const scriptDigest = digest(script);
     let consumed = false;
     const resource = apis.registerWorkflowResource({sessionId, definition:{name, version:1, resolve(args:object) {
@@ -222,14 +241,21 @@ async function launchStage({apis, pi, ctx, spec, approved, signal, completionEve
     }}});
     dispose = () => resource.dispose();
     let completion: any;
+    let conflictingCompletion = false;
     unsubscribe = pi.events.on(completionEvent, (event: any) => {
-      if (event?.toolCallId === `rpc-spawn-${requestId}` && event.sessionId === sessionFile && isRunId(event.runId)) {
-        completion = event;
+      if (event?.toolCallId !== `rpc-spawn-${requestId}`) return;
+      if (event.sessionId !== sessionFile || !isRunId(event.runId)) {
+        if (guardedParallelStage) conflictingCompletion = true;
+        return;
       }
+      if (guardedParallelStage && completion && !equal(completion, event)) conflictingCompletion = true;
+      completion = event;
     });
     const launch = await workflowRpc(pi, 'spawn', {workflow:name, cwd, agentScope:'user', async:true,
-      mission:false, options:{timeoutMs:stageMs, artifactDir:'temp'}}, {signal, requestId, beforeEmit:() => {
+      mission:false, options:{timeoutMs:stageMs, artifactDir:'temp'}},
+    {signal, requestId, beforeEmit:() => {
       assertSession?.();
+      if (parallel) requireNativeParallelLayout(cwd, apis.agentDir);
       verifyDispatch?.();
       trackDispatch(requestId);
       // Even emit() throwing does not prove none of its listeners saw the RPC.
@@ -245,7 +271,8 @@ async function launchStage({apis, pi, ctx, spec, approved, signal, completionEve
     requireEvidence(consumed && provenance?.name === name && provenance.kind === 'workflow' && provenance.version === 1 &&
       provenance.invocation === 'named' && provenance.expansion === 'resolved' && isRunId(provenance.id) &&
       workflow.scriptDigest === scriptDigest, 'Unexpected named workflow dispatch');
-    while (!completion) await wait(100, undefined, {signal});
+    while (!completion && !conflictingCompletion) await wait(100, undefined, {signal});
+    requireEvidence(!conflictingCompletion, 'Conflicting parallel workflow completion');
     requireEvidence(completion.runId === runId && completion.success === true && completion.state === 'complete',
       `Managed ${spec.agent} did not complete successfully`);
     const status = readWorkflowArtifact(asyncDir, runId, 'status.json');
@@ -259,16 +286,30 @@ async function launchStage({apis, pi, ctx, spec, approved, signal, completionEve
       if (details.workflowTerminalProof?.state !== 'pending') break;
       await wait(250, undefined, {signal});
     } while (true);
+    if (guardedParallelStage) {
+      assertSession?.();
+      requireEvidence(!conflictingCompletion, 'Conflicting parallel workflow completion');
+    }
     correlateWorkflow({launch, completion, targeted, status, receipt, sessionFile, cwd});
     requireEvidence(status.workflow.scriptDigest === scriptDigest && completion.workflow?.scriptDigest === scriptDigest,
       'Workflow script changed');
-    const {value} = status.workflow;
-    const child = readWorkflowArtifact(value?.asyncDir, value?.runId, 'status.json');
+    let verified;
+    if (guardedParallelStage) {
+      const {capabilitySources, runtimeExtensions} = approved;
+      const authority = {allowedTools:roleTools[spec.agent], capabilitySources, runtimeExtensions};
+      const evidence = {launch, targeted, status, completion, receipt, approvals:current, authority, cwd, sessionFile};
+      verified = parallel ? verifiedParallelChildren({...evidence, agentDir:apis.agentDir, approvedHead:parallelHead}) :
+        verifiedParallelReviewer(evidence, parallelPair, spec);
+    } else {
+      const {value} = status.workflow;
+      const child = readWorkflowArtifact(value?.asyncDir, value?.runId, 'status.json');
+      signal.throwIfAborted();
+      const childProof = readWorkflowArtifact(value.asyncDir, value.runId, 'process-terminal.json');
+      verified = verifiedChild({status, completion, receipt, proof:targeted.data.details.workflowTerminalProof, child, childProof, spec,
+        launchContractDigest:current[0].launchContractDigest, model:current[0].model, measureUsage});
+    }
     signal.throwIfAborted();
-    const childProof = readWorkflowArtifact(value.asyncDir, value.runId, 'process-terminal.json');
-    const verified = verifiedChild({status, completion, receipt, proof:targeted.data.details.workflowTerminalProof, child, childProof, spec,
-      launchContractDigest:current.launchContractDigest, model:current.model, measureUsage:verifyDispatch !== undefined});
-    signal.throwIfAborted();
+    if (guardedParallelStage) assertSession?.();
     trackDispatch(requestId, runId);
     return verified;
   } catch (error) {
@@ -512,12 +553,13 @@ export default function implementationExtension(pi: ExtensionAPI) {
       try { approved.set(spec.agent, await preflight(apis, pi, ctx, spec)); }
       finally { cap.dispose(); }
     }
-    return (spec:Spec, verifyDispatch?:() => void) => {
-      const approval = approved.get(spec.agent);
+    function stage(specs:Spec[], verifyDispatch?:() => void, parallelOptions?:{parallelHead?:string, parallelPair?:ParallelPairIdentity, measureUsage:false}) {
+      const approval = approved.get(specs[0].agent);
       requireEvidence(approval, 'Managed child was not approved');
-      return launchStage({apis, pi, ctx, spec, approved:approval!, signal, completionEvent, trackDispatch, assertSession,
-        verifyDispatch, notifyChildFailure});
-    };
+      return launchStage({apis, pi, ctx, specs, approved:approval!, signal, completionEvent, trackDispatch, assertSession,
+        verifyDispatch, notifyChildFailure, ...parallelOptions});
+    }
+    return {launch:(spec:Spec, verifyDispatch?:() => void) => stage([spec], verifyDispatch), stage};
   }
 
   async function executeStandalone(args:string, ctx:ExtensionContext, mode:'verification'|'review') {
@@ -572,7 +614,7 @@ export default function implementationExtension(pi: ExtensionAPI) {
       let result;
       if (reviewing) {
         failure = 'The pinned user-scope Reviewer or workflow lifecycle capabilities are unavailable.';
-        const launch = await prepareLauncher({ctx, agentDir, signal, specs:[childSpec('reviewer', 'preflight', 'Review existing changes') as Spec],
+        const {launch} = await prepareLauncher({ctx, agentDir, signal, specs:[childSpec('reviewer', 'preflight', 'Review existing changes') as Spec],
           assertSession, notifyChildFailure:false});
         assertSession();
         failure = 'Cannot safely complete standalone review.';
@@ -653,7 +695,7 @@ export default function implementationExtension(pi: ExtensionAPI) {
       const common = {cwd, agentDir, signal, assertSession};
       if (auditing) {
         failure = 'The pinned user-scope Reviewer or workflow lifecycle capabilities are unavailable.';
-        const launch = await prepareLauncher({ctx, agentDir, signal, assertSession, notifyChildFailure:false,
+        const {launch} = await prepareLauncher({ctx, agentDir, signal, assertSession, notifyChildFailure:false,
           specs:[auditSpec('preflight', 'Investigate project findings') as Spec]});
         assertSession();
         failure = 'Cannot safely complete the project audit.';
@@ -696,7 +738,7 @@ export default function implementationExtension(pi: ExtensionAPI) {
         return;
       }
       failure = 'The pinned user-scope Worker, Reviewer or workflow lifecycle capabilities are unavailable.';
-      const launch = await prepareLauncher({ctx, agentDir, signal, assertSession, notifyChildFailure:false,
+      const {launch} = await prepareLauncher({ctx, agentDir, signal, assertSession, notifyChildFailure:false,
         specs:[childSpec('worker', 'preflight', 'Implement selected findings') as Spec,
           childSpec('reviewer', 'preflight', 'Review selected revisions') as Spec]});
       assertSession();
@@ -731,7 +773,86 @@ export default function implementationExtension(pi: ExtensionAPI) {
     }
   }
 
+  async function executeParallel(scope:{id:string, taskIds:string[]}, ctx:ExtensionContext) {
+    const label = 'Parallel milestone';
+    const blocked = managedBlock();
+    if (blocked) { ctx.ui.notify(`${label} blocked: ${blocked}`, 'error'); return; }
+    busy = true;
+    const {signal} = lifetime;
+    let declined = false;
+    try {
+      requireEvidence(ctx.hasUI && (ctx.mode === 'tui' || ctx.mode === 'rpc'), sessionRequired);
+      requireManagedSession(ctx);
+      const assertSession = sessionGuard(ctx, signal, 'Parallel milestone session or project root changed');
+      const cwd = ctx.cwd;
+      const agentDir = targetDirectory(getAgentDir());
+      requireNativeParallelLayout(cwd, agentDir);
+      const {stage} = await prepareLauncher({ctx, agentDir, signal, assertSession, notifyChildFailure:false,
+        specs:[childSpec('worker', 'preflight', 'Implement one approved isolated milestone task'),
+          childSpec('reviewer', 'preflight', 'Review the integrated milestone changes')]});
+      assertSession();
+      let head:string | undefined;
+      let pairStarted = false;
+      let pairIdentity:ParallelPairIdentity | undefined;
+      let reviewerStarted = false;
+      const result = await parallelMilestone({...scope, cwd, agentDir, signal, assertSession,
+        confirm:async facts => {
+          assertSession();
+          requireNativeParallelLayout(cwd, agentDir);
+          const preview = [
+            `Milestone: ${facts.id}. Authorized tasks: ${facts.taskIds.join(',')}.`,
+            `Directory: ${planningDisplay(JSON.stringify(facts.cwd))}`, `Revision: ${facts.revision}. HEAD: ${facts.head}.`,
+            `Plan: milestones/${facts.id}.json. Plan digest: ${facts.planDigest}.`,
+            'At most two built-in Workers run, each in its own native sibling worktree. The worktrees share Git metadata and may use linked dependencies or configured setup hooks. Worktrees are not a sandbox.',
+            'Native capture can stage files in the isolated worktrees and retains the child worktrees, branches, and handoff evidence. Review that evidence and arrange any cleanup manually; this command does not clean up.',
+            'This approval authorizes applying only the verified owned file changes to the source working tree, without staging the source. It does not authorize commits or publication. Stop on drift or conflicting evidence; no automatic rollback.',
+            'Checks: node --test --test-reporter=tap before one fresh independent integrated Reviewer and after approval (120 seconds per check; 15-minute child stages). Tests run with your privileges.',
+            `Children and native parent notifications can incur model charges. Pi, pi-subagents and providers may receive and retain requirements, project context, paths and changed text. The Reviewer receives up to ${facts.maxReviewBytes} bytes of change evidence. Do not proceed with secrets.`,
+            `Only final integrated approval creates milestones/${facts.id}.report.json, which must be ignored and absent. This is a single-use milestone; no corrections, retry, continuation or resume.`,
+            `Full committed plan (criteria, dependencies and exact owned paths):\n${planningDisplay(JSON.stringify(facts.plan, null, 2))}`
+          ].join('\n\n');
+          const confirmed = await confirmWithPreview(ctx, signal, 'Approve parallel milestone?', preview, 'Run only this parallel pair');
+          assertSession();
+          declined = confirmed !== true;
+          if (confirmed === true) head = facts.head;
+          return confirmed === true;
+        },
+        launchPair:async (specs:IsolatedSpec[], verifyDispatch:() => void) => {
+          if (!head || pairStarted || !Array.isArray(specs) || specs.length !== 2 ||
+              ![0,1].every(index => typeof specs[index]?.task === 'string' && equal(specs[index],
+                {...childSpec('worker', `parallel-${index+1}`, specs[index].task), worktree:true, baseRef:'HEAD'}))) {
+            throw new ChildNotDispatchedError();
+          }
+          pairStarted = true;
+          const {workers, identity} = await stage(specs, parallelDispatchGuard(assertSession, verifyDispatch), {parallelHead:head, measureUsage:false});
+          pairIdentity = identity;
+          return workers;
+        },
+        launch:(spec:Spec, verifyDispatch:() => void) => {
+          if (!pairIdentity || reviewerStarted || spec?.agent !== 'reviewer' || typeof spec.task !== 'string' ||
+              !equal(spec, childSpec('reviewer', spec.key, spec.task))) throw new ChildNotDispatchedError();
+          reviewerStarted = true;
+          return stage([spec], parallelDispatchGuard(assertSession, verifyDispatch), {parallelPair:pairIdentity, measureUsage:false});
+        }});
+      if (result.phase === 'approved') {
+        assertSession();
+        ctx.ui.notify(`${label} approved: ${scope.id}. Report: milestones/${scope.id}.report.json`, 'info');
+      } else {
+        const detail = declined ? 'Approval was not given. No tasks ran.' :
+          `${result.reason === 'out_of_scope' ? 'Reason: out_of_scope. ' : ''}Preserve changes, private records and claims. Not resumable.`;
+        ctx.ui.notify(`${label} blocked: ${detail}`, 'warning');
+      }
+    } catch {
+      ctx.ui.notify(`${label} blocked: ${declined ? 'Approval was not given. No tasks ran.' :
+        'Cannot safely admit or complete this request. Preserve changes, private records and claims.'}`, 'error');
+    } finally {
+      busy = false;
+    }
+  }
+
   async function execute(args:string, ctx:ExtensionContext, mode:'implementation'|'milestone'|'planning'|'resume') {
+    const parallel = mode === 'milestone' ? parallelMilestoneArgs(args) : undefined;
+    if (parallel) return executeParallel(parallel, ctx);
     const resume = mode === 'resume';
     const name = resume ? 'milestone' : mode;
     const continuous = mode === 'milestone' ? continuousMilestoneArgs(args) : undefined;
@@ -746,7 +867,8 @@ export default function implementationExtension(pi: ExtensionAPI) {
       const match = /^([a-z0-9][a-z0-9_-]{0,63})\s+([\s\S]+)$/.exec(input);
       if (mode === 'milestone') {
         requireEvidence(continuous || (match && milestoneId(match[2])),
-          `Usage: ${args.includes('--continuous') ? continuousMilestoneUsage : '/pi-milestone <milestone-id> <next-task-id>'}`);
+          `Usage: ${args.includes('--continuous') ? continuousMilestoneUsage : args.includes('--parallel') ?
+            parallelMilestoneUsage : '/pi-milestone <milestone-id> <next-task-id>'}`);
       }
       requireEvidence(ctx.hasUI && (ctx.mode === 'tui' || ctx.mode === 'rpc'),
         `${mode === 'planning' || resume ? label : 'Managed implementation'} requires an interactive confirmation`);
@@ -770,7 +892,7 @@ export default function implementationExtension(pi: ExtensionAPI) {
       const specs = roles.map(role => (role === 'planner' ? plannerSpec('preflight', input) :
         childSpec(role, 'preflight', resume ? 'Resume a verified paused milestone' : continuous ? 'Run the approved milestone range' :
           mode === 'planning' ? input : task)) as Spec);
-      const launch = await prepareLauncher({ctx, agentDir, signal, specs, assertSession, notifyChildFailure:continuous ? false : undefined});
+      const {launch} = await prepareLauncher({ctx, agentDir, signal, specs, assertSession, notifyChildFailure:continuous ? false : undefined});
       if (continuous) {
         requireEvidence(assertSession, 'Continuous milestone requires a session guard');
         assertSession();
@@ -913,7 +1035,7 @@ export default function implementationExtension(pi: ExtensionAPI) {
   }
   pi.registerCommand('pi-implement', {description:'Confirm and run one managed implementation task',
     handler:(args,ctx) => execute(args,ctx,'implementation')});
-  pi.registerCommand('pi-milestone', {description:'Confirm the next serial task or an explicit bounded range in a committed milestone plan',
+  pi.registerCommand('pi-milestone', {description:'Confirm one serial task, a bounded range, or an isolated pair from a committed milestone plan',
     handler:(args,ctx) => execute(args,ctx,'milestone')});
   pi.registerCommand('pi-plan', {description:'Draft and independently review a milestone plan without executing it',
     handler:(args,ctx) => execute(args,ctx,'planning')});

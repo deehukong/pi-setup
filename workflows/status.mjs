@@ -7,6 +7,7 @@ import {implementationProjectClaimed,implementationProjectRoot,readWorkflowEvide
 import {inspectMilestoneBoundary} from './milestone.mjs';
 import {milestoneId} from './milestone-plan.mjs';
 import {exactKeys,validTestCounts} from './milestone-state.mjs';
+import {inspectParallelMilestone} from './parallel.mjs';
 
 const claimed = 'Project claimed; workflow status withheld.';
 const unavailable = 'Workflow status unavailable.';
@@ -44,7 +45,9 @@ function taskStatus(root,id) {
   return 'Task has a recorded approval (historical only); not resumable.';
 }
 
-function milestoneStatus(cwd,root,id) {
+function milestoneStatus(cwd,agentDir,root,id) {
+  const parallel = inspectParallelMilestone(cwd,agentDir,root,id);
+  if (parallel) return parallel==='approved' ? 'Parallel milestone approved.' : 'Parallel milestone blocked; not resumable.';
   const boundary = inspectMilestoneBoundary(cwd,root,id);
   switch (boundary.phase) {
     case 'not started': return 'Milestone not started.';
@@ -71,7 +74,7 @@ export function workflowStatus({cwd,agentDir,kind='project',id}={}) {
     requireWorkflowGitRoot(cwd,{localObjects:kind==='milestone'});
     if (kind==='project') status = 'Project unclaimed; this does not establish safety.';
     else if (kind==='task') status = taskStatus(root,id);
-    else status = milestoneStatus(cwd,root,id);
+    else status = milestoneStatus(cwd,agentDir,root,id);
   } catch { /* Never echo errors from private evidence or Git. */ }
   try {
     if (!root || implementationProjectRoot(cwd,agentDir)!==root) return unavailable;

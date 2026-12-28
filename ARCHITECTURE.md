@@ -139,6 +139,14 @@ The original Node gate remains the default. The CI-only grouped pass is not a se
 
 An intent spends one attempt. A settled native child supplies reported usage for the next admission decision, not a price guarantee. Each new dispatch still uses one pinned, fresh, correlated child. The [stop policy](docs/m14-verification.md) cannot restart uncertain work. No batch field enters the M5 v1 history or final report; neither history nor a status query carries permission into another invocation.
 
+### M15 isolated pair
+
+`/pi-milestone … --parallel` selects the entire unstarted two-task v1 plan. `workflows/parallel.mjs` checks readiness, reuses M5 workspace validation and holds the same exclusive claim through integration. `workflows/parallel-state.mjs` reserves the same milestone ID but records a single non-resumable pair, never a serial tip or a fictitious approval of either task alone.
+
+The extension submits one named `runs.all` workflow. Native pi-subagents owns scheduling, worktrees, branches and retention. `extensions/parallel-evidence.mjs` checks both child inventories, observed process closures, launch contracts and retained native handoffs. A launch digest does not attest to the worktree. `workflows/parallel-workspace.mjs` independently verifies the registered worktrees, common repository, base, branches, staged and working bytes, exact ownership and regenerated patches before applying both changes to the source. The command never stages the source or operates the worktree lifecycle.
+
+Only the integrated source can pass the two fixed Node gates and one independent review. A new v2 report records that combined approval. A stop is never a v1 pause. See [M15 verification and recovery](docs/m15-verification.md).
+
 ## Knowledge lifecycle
 
 The [on-demand Markdown index](knowledge/README.md) links existing guidance and native skills. Capture reusable lessons as private proposals. Remove identifying project details, check for duplicates, document scope, alternatives, evidence and last verification, and require explicit human approval of the sanitized text. Never harvest sessions automatically.

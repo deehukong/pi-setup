@@ -109,6 +109,7 @@ Open the [knowledge and skills index](knowledge/README.md) when needed. It links
 | Enforce tests and independent review for one task | `/pi-implement <task-id> <requirements>` in the opt-in session below. |
 | Execute the next approved task in an ordered plan | `/pi-milestone <milestone-id> <next-task-id>` in the same kind of session. Resume only at a verified pause. |
 | Authorize a bounded sequence of tasks | [Continuous milestones](#bounded-continuation-m14): name 2–4 consecutive tasks and set both limits. |
+| Run an independent two-task plan in separate worktrees | [Parallel milestones](#isolated-parallel-pair-m15): name both tasks and authorize one combined review. |
 | Continue one task at a verified pause | `/pi-resume <milestone-id>`. Check the proposed next task before confirming. |
 
 All ten `/pi-` commands above come from one opt-in extension. Only `/pi-implement`, `/pi-milestone`, `/pi-resume` and `/pi-revise` can start an implementation Worker. `/pi-verify` and `/pi-review` also run tests, but never attempt fixes. None authorizes publication. The [remaining roadmap entries](MILESTONES.md#workflow-roadmap--not-implemented) are not available.
@@ -161,7 +162,7 @@ Keep the private records under `<target>/pi-setup/implementation/`. Do not delet
 
 ## Managed milestones (M5)
 
-`/milestone` is advisory. **`/pi-milestone <milestone-id> <next-task-id>`** is provided by the same explicitly loaded extension as [M4](#managed-implementation-m4). Use the same trusted Node test profile, private agent directory and dedicated session precautions. Parallel tasks are not supported. The command never stages, commits, merges, pushes or deploys.
+`/milestone` is advisory. **`/pi-milestone <milestone-id> <next-task-id>`** is provided by the same explicitly loaded extension as [M4](#managed-implementation-m4). Use the same trusted Node test profile, private agent directory and dedicated session precautions. This form runs one task at a time. It never stages, commits, merges, pushes or deploys.
 
 Before starting, review and commit a plan in the **target project**, for example `milestones/import.json`:
 
@@ -196,6 +197,31 @@ By default `/pi-milestone` and `/pi-resume` still run just one task. To authoriz
 - Four attempts allow at most four Workers, four Reviewers and eight full Node checks. This includes the two corrections shared across the whole milestone. Before starting a task the host must have room for its initial attempt **and all remaining corrections**. In this example `--max-attempts 3` would pause after `parse` even if it passed immediately.
 - `--max-tokens` stops **new child launches** after the selected total of reported child tokens is reached. It is **not a billing cap**. One running child can overshoot; provider pricing, parent notifications and other charges are outside that total. Do not use this mode if a hard spending ceiling is required.
 - A verified pause needs new approval to continue. Running out of tokens mid-task can leave blocked work, not a resumable pause. No automatic restart, staging, commit or publication. See [limits, recovery and evidence](docs/m14-verification.md).
+
+## Isolated parallel pair (M15)
+
+Use this **instead of** starting a serial milestone, only for two independent changes. The [import example](#managed-milestones-m5) is **not** eligible: `cli` depends on `parse`. For example, commit `milestones/docs.json` with these two tasks and ignore `/milestones/docs.report.json` in the target Node project:
+
+```json
+{
+  "version": 1, "id": "docs",
+  "tasks": [
+    {"id":"install", "criterion":"Document installation", "dependsOn":[], "files":["INSTALL.md"]},
+    {"id":"support", "criterion":"Document support channels", "dependsOn":[], "files":["SUPPORT.md"]}
+  ]
+}
+```
+
+Use a fresh dedicated [opt-in session](#managed-implementation-m4), a clean full checkout, `umask 022` and the [native worktree layout](docs/m15-verification.md#before-approval). Check the project, both criteria, costs and file boundaries before confirming:
+
+```text
+/pi-milestone docs --parallel install,support
+```
+
+- Name the entire unstarted plan in order. Each Worker must edit or add every file it owns: regular `0644` UTF-8 text in existing directories only. No shared files, dependencies, mode changes, deletions or new directories. If the tasks need one another, use serial execution.
+- The Workers run in separate Git worktrees, **not sandboxes**. They share Git metadata, can use linked dependencies and run with your privileges. The runtime stages changes in the child worktrees and normally retains them and their branches. Review setup hooks and stop other writers first.
+- Approval allows the host to apply both verified changes together to the source working tree, **without staging the source**. The full Node suite must pass before and after a fresh independent review of the combined result. Inspect `/pi-status milestone docs`, the source diff and `milestones/docs.report.json`. There is no automatic commit, push or cleanup.
+- **Single use, no retries or resume.** On a block preserve the source, worktrees, branches, claims and private evidence. Changes may already be applied. Do not resume the native children, reset the checkout or switch to serial execution to bypass a stop. See [recovery and verification](docs/m15-verification.md).
 
 ## Status, resume and help (M10)
 
@@ -341,4 +367,4 @@ node --input-type=module -e 'import {checkCiSuite} from "./workflows/gates.mjs";
 
 Each group has the same strict TAP checks and 120-second deadline. A failed, skipped, empty or interrupted group blocks the job. Only CI uses groups: managed workflows still require the entire project suite in one run within 120 seconds.
 
-See [M3 verification](docs/m3-verification.md) for resource precedence tests, [M5 verification](docs/m5-verification.md) for the separate offline smokes, [M6 verification](docs/m6-verification.md) for initialization and sync isolation, [M7 evidence](docs/m7-verification.md) for the cross-platform matrix and upgrade smoke, [M11 verification](docs/m11-verification.md) for standalone checks and independent review, [M12 verification](docs/m12-verification.md) for project audits and scoped revisions, [M13 verification](docs/m13-verification.md) for language profiles, and [M14 verification](docs/m14-verification.md) for bounded continuation.
+See [M3 verification](docs/m3-verification.md) for resource precedence tests, [M5 verification](docs/m5-verification.md) for the separate offline smokes, [M6 verification](docs/m6-verification.md) for initialization and sync isolation, [M7 evidence](docs/m7-verification.md) for the cross-platform matrix and upgrade smoke, [M11 verification](docs/m11-verification.md) for standalone checks and independent review, [M12 verification](docs/m12-verification.md) for project audits and scoped revisions, [M13 verification](docs/m13-verification.md) for language profiles, [M14 verification](docs/m14-verification.md) for bounded continuation and [M15 verification](docs/m15-verification.md) for isolated pairs.

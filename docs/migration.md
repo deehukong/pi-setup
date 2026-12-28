@@ -46,6 +46,8 @@ M9 requires no settings migration. The [planning command](../README.md#managed-p
 
 [M14](m14-verification.md) is an explicit option on `/pi-milestone`, not a setting. No migration is needed. Existing verified pauses keep their next task and remaining shared corrections. The single-task command and `/pi-resume` do not inherit continuous approval. Keep the same trusted checkout and private state; never clear a claim to switch versions.
 
+[M15](m15-verification.md) does not convert plans, settings or v1 pauses. `--parallel` is only for an unstarted, eligible two-task plan and reserves its existing milestone ID. An older reader cannot validate a parallel outcome or resume it. Retain the same private records, source and native worktrees when switching versions. Do not delete unfamiliar state, replay a Worker or clear a claim to make an older command proceed.
+
 ## Private runtime upgrade
 
 Only the reviewed Pi 1.11.0 → 1.12.0 private runtime transition with pi-subagents 0.91.0 is supported. `upgrade --check` requires the previous profile's valid verification and the same registered checkout path. A stage is a new executable tree, **not** a new agent directory. No credentials, sessions, tier ownership or package manager state are copied into it. Follow the [release and recovery guide](releases.md); migration of the runtime verification fingerprint and rollback both require a separate operator decision. Never restore stale settings over later edits.

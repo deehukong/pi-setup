@@ -70,7 +70,7 @@ async function dispatchContinuousChild(launch,spec,children,verify) {
   return {output,child};
 }
 
-function workspace(cwd,input,{review=false,published=false}={}) {
+export function milestoneWorkspace(cwd,input,{review=false,published=false}={}) {
   const {manifest,report,planDigest,owned} = input;
   const paths = new Map();
   projectFile(cwd,manifest,paths);
@@ -142,7 +142,7 @@ export function inspectMilestoneBoundary(cwd,root,id) {
   const phase = state?.phase ?? 'not started';
   if (!['not started','paused','approved'].includes(phase)) return {phase:'blocked'};
   const published = phase==='approved';
-  const now = workspace(cwd,input,{review:true,published});
+  const now = milestoneWorkspace(cwd,input,{review:true,published});
   if (published) {
     requireSameTree(now,{...state.start,revision:state.revision});
     requireCompletedScope(now,input,state);
@@ -202,7 +202,7 @@ async function executeMilestone(options,mode) {
     if (resume || batch) requireWorkflowGitRoot(cwd,{localObjects:true});
     input = loadPlan(cwd,id);
     preview = milestoneCheckpoint(root,input.plan,input.planDigest);
-    initial = workspace(cwd,input,{review:true});
+    initial = milestoneWorkspace(cwd,input,{review:true});
     firstTaskId = eligible(preview,initial,input,requestedTaskId).id;
     if (batch) requireContinuousScope(batch,input,preview);
     preview.verifySnapshot();
@@ -235,7 +235,7 @@ async function executeMilestone(options,mode) {
     if (batch) claimStamp = workflowEvidenceStamp(lock);
     checkpoint = milestoneCheckpoint(root,input.plan,input.planDigest);
     admit(checkpoint.fingerprint===preview.fingerprint,'Milestone checkpoint changed during confirmation');
-    taskStart = workspace(cwd,input,{review:true});
+    taskStart = milestoneWorkspace(cwd,input,{review:true});
     requireSameTree(taskStart,initial);
     task = eligible(checkpoint,taskStart,input,requestedTaskId);
     admit(task.id===firstTaskId,'Milestone task changed during confirmation');
@@ -270,7 +270,7 @@ async function executeMilestone(options,mode) {
         verifyClaim();
         requireWorkflowGitRoot(cwd,{localObjects:true});
       }
-      const now = workspace(cwd,input,{review,published});
+      const now = milestoneWorkspace(cwd,input,{review,published});
       requireSameTree(now,{...taskStart,revision:expected});
       if (batch) verifyClaim();
       return now;

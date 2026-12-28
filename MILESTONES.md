@@ -1,6 +1,6 @@
 # Pi Setup delivery plan
 
-**M0–M13 are published through `62bff28`.** The fixes `fdea5af` and [`920361a`](docs/m4-verification.md#post-checkpoint-remediation) supersede the defective checkpoints `0433c6c` and `3f4afd7` respectively. See [M8](#m8--audit-and-consolidate-managed-workflows) for additional findings on the published baseline. M14 is implemented locally. M15–M16 are a design direction only. Approve implementation one milestone at a time. Do not use the live Pi installation as a test fixture.
+**M0–M14 are published through `5e41b54`.** The fixes `fdea5af` and [`920361a`](docs/m4-verification.md#post-checkpoint-remediation) supersede the defective checkpoints `0433c6c` and `3f4afd7` respectively. See [M8](#m8--audit-and-consolidate-managed-workflows) for additional findings on the published baseline. M15 is implemented locally. M16 is a design direction only. Approve implementation one milestone at a time. Do not use the live Pi installation as a test fixture.
 
 ## M0 — Repository foundation
 
@@ -119,13 +119,20 @@ The [CI correction](docs/m13-verification.md#hosted-ci-correction) supplies Go e
 - [x] Continue serially under one claim only after verified tasks, preserving the shared correction budget and cumulative review. Never persist permission to restart.
 - [x] Exercise the opt-in path, stopping and single-task recovery with disposable native processes. See [M14 evidence](docs/m14-verification.md).
 
+[All eight hosted jobs passed](https://github.com/deehukong/pi-setup/actions/runs/52391692491) on `5e41b54`.
+
+## M15 — Dependency-aware parallel work
+
+- [x] Accept only an explicit, complete two-task plan with no dependencies or shared files. Keep existing serial modes unchanged.
+- [x] Run at most two fresh Workers in distinct upstream worktrees. Require observed settlement, matching Git provenance, ownership and exact handoffs before integrating.
+- [x] Check the combined source, obtain a fresh independent review and check again. Exercise overlap, failure, single-use admission and non-resumable status. See [M15 verification](docs/m15-verification.md).
+
 ## Workflow roadmap — not implemented
 
 These are proposed capabilities, **not** installed commands, execution permissions or a promise of specific syntax. Each needs its own design review, implementation approval and acceptance evidence. Keep the existing commands usable throughout.
 
 | Milestone | Proposed scope | Required boundary |
 | --- | --- | --- |
-| M15 | Dependency-aware parallel work | Only independently owned work in isolated upstream worktrees, at most two active children. Require integrated verification. |
 | M16 | Launch convenience, compatibility, recovery and release hardening | Keep managed execution opt-in. Test upgrades and rollback on disposable systems before offering a new launch mode. |
 
 ## Evidence for each milestone

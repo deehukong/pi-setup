@@ -78,7 +78,7 @@ export async function startMockProvider({managed = false, milestone = false, rep
           const content = users[0].content;
           assert(typeof content==='string' || (Array.isArray(content) && content.length===1 &&
             content[0].type==='text' && typeof content[0].text==='string'), 'Expected a text-only child request');
-          delta = typedReply({task:typeof content==='string' ? content : content[0].text,revision,inventory,turn,toolResults,call});
+          delta = await typedReply({task:typeof content==='string' ? content : content[0].text,revision,inventory,turn,toolResults,call});
         } else if (marker === 'worker' || marker === 'late-worker' || marker === 'settings-worker') {
           assert(inventory.includes('write') && inventory.includes('structured_output'));
           if (turn === 0) {

@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {closeSync, constants, fstatSync, openSync, readFileSync, realpathSync} from 'node:fs';
+import {closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {isAbsolute, join, sep} from 'node:path';
 import {isDeepStrictEqual as equal} from 'node:util';
@@ -45,13 +45,28 @@ export function readWorkflowArtifact(dir, id, file) {
   requireEvidence(path === dir && path.startsWith(realpathSync.native(tmpdir()) + sep) && path.endsWith(sep + id),
     'Unexpected workflow artifact location');
   requireEvidence(['status.json', 'workflow-receipt.json', 'process-terminal.json'].includes(file), 'Unknown workflow artifact');
-  const fd = openSync(join(path, file), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  const bytes = readStableWorkflowBytes(join(path, file), 16 * 1024 * 1024);
+  try { return parseUniqueJson(new TextDecoder('utf-8', {fatal:true, ignoreBOM:true}).decode(bytes)); }
+  catch { throw new Error('Invalid workflow artifact JSON'); }
+}
+
+export function readStableWorkflowBytes(path, maxBytes) {
+  requireEvidence(realpathSync.native(path) === path, 'Redirected workflow artifact');
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
-    const info = fstatSync(fd);
-    requireEvidence(info.isFile() && info.nlink === 1 && info.size <= 16 * 1024 * 1024, 'Invalid workflow artifact file');
-    const text = readFileSync(fd, 'utf8');
-    try { return parseUniqueJson(text); }
-    catch { throw new Error('Invalid workflow artifact JSON'); }
+    const before = fstatSync(fd, {bigint:true});
+    requireEvidence(before.isFile() && before.nlink === 1n && before.size <= BigInt(maxBytes), 'Invalid workflow artifact file');
+    const bytes = Buffer.alloc(Number(before.size) + 1);
+    let read = 0;
+    while (read < bytes.length) {
+      const count = readSync(fd, bytes, read, bytes.length - read);
+      if (count === 0) break;
+      read += count;
+    }
+    const unchanged = after => after.isFile() && ['dev','ino','nlink','mode','size','mtimeNs','ctimeNs'].every(key => before[key] === after[key]);
+    requireEvidence(read === Number(before.size) && unchanged(fstatSync(fd, {bigint:true})) &&
+      realpathSync.native(path) === path && unchanged(lstatSync(path, {bigint:true})), 'Workflow artifact changed while reading');
+    return bytes.subarray(0, read);
   } finally { closeSync(fd); }
 }
 
@@ -144,12 +159,21 @@ export function verifiedChild({status, completion, receipt, proof, child, childP
     /^[0-9a-f]{64}$/.test(launchContractDigest) && child.launchContractDigest === launchContractDigest &&
     childStep.launchContractDigest === launchContractDigest && equal(childStep.resolvedModel, model),
     'Unexpected child contract or typed output');
-  const terminalError = 'No exact observed workflow process-terminal proof';
-  requireEvidence(proof?.version === 1 && proof.kind === 'workflow' && proof.runId === status.runId &&
-    proof.dispatchClosed === true && proof.state === 'observed' && proof.children?.length === 1 &&
-    process?.version === 1 && process.runId === runId && process.state === 'observed' && equal(process, childProof) &&
-    isRunId(process.runnerProcessInstanceId) && Number.isSafeInteger(process.observedAt) && Array.isArray(process.instances),
-    terminalError);
+  requireWorkflowClosure(proof, status.runId, 1);
+  requireChildClosure(process, childProof, runId);
+  return measureUsage ? {...value, reportedTokens:correlatedReportedTokens(value, result)} : value;
+}
+
+const terminalError = 'No exact observed workflow process-terminal proof';
+
+export function requireWorkflowClosure(proof, runId, count) {
+  requireEvidence(proof?.version === 1 && proof.kind === 'workflow' && proof.runId === runId &&
+    proof.dispatchClosed === true && proof.state === 'observed' && proof.children?.length === count, terminalError);
+}
+
+export function requireChildClosure(process, childProof, runId) {
+  requireEvidence(process?.version === 1 && process.runId === runId && process.state === 'observed' && equal(process, childProof) &&
+    isRunId(process.runnerProcessInstanceId) && Number.isSafeInteger(process.observedAt) && Array.isArray(process.instances), terminalError);
   const closuresById = new Map();
   for (const instance of process.instances) {
     requireEvidence(isObservedProcessClosure(instance) && !closuresById.has(instance.processInstanceId), terminalError);
@@ -157,5 +181,4 @@ export function verifiedChild({status, completion, receipt, proof, child, childP
   }
   const runner = closuresById.get(process.runnerProcessInstanceId);
   requireEvidence(runner?.kind === 'runner' && runner.exitCode === 0 && runner.signal === null, terminalError);
-  return measureUsage ? {...value, reportedTokens:correlatedReportedTokens(value, result)} : value;
 }
