@@ -6,7 +6,7 @@ These are commands of the [opt-in extension](../README.md#status-resume-and-help
 
 | Command | Authority and result |
 | --- | --- |
-| `/pi-help` | Show a static guide to all six managed commands. No project inspection. |
+| `/pi-help` | Show the static guide to managed commands (six at M10; [M11](m11-verification.md) adds two). No project inspection. |
 | `/pi-status` | Report presence of the shared claim for this project and agent directory. No enumeration, selection of a “latest run”, or process-liveness claim. |
 | `/pi-status task <task-id>` | Inspect one existing M4 record. A structurally valid recorded approval is historical only. Standalone tasks are never resumable. |
 | `/pi-status milestone <milestone-id>` | Check the named M5 plan and local evidence. A verified pause includes completed/total tasks and shared corrections remaining. A final approval requires the current checkout, private history and exact report to agree. |

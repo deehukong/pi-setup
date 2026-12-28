@@ -1,6 +1,6 @@
 # Pi Setup delivery plan
 
-**M0–M9 are published through `36f74eb`.** The fixes `fdea5af` and [`920361a`](docs/m4-verification.md#post-checkpoint-remediation) supersede the defective checkpoints `0433c6c` and `3f4afd7` respectively. See [M8](#m8--audit-and-consolidate-managed-workflows) for additional findings on the published baseline. M10 is implemented locally. M11–M16 are a design direction only. Approve implementation one milestone at a time. Do not use the live Pi installation as a test fixture.
+**M0–M10 are published through `a4c4b4a`.** The fixes `fdea5af` and [`920361a`](docs/m4-verification.md#post-checkpoint-remediation) supersede the defective checkpoints `0433c6c` and `3f4afd7` respectively. See [M8](#m8--audit-and-consolidate-managed-workflows) for additional findings on the published baseline. M11 is implemented locally. M12–M16 are a design direction only. Approve implementation one milestone at a time. Do not use the live Pi installation as a test fixture.
 
 ## M0 — Repository foundation
 
@@ -87,13 +87,20 @@ The [M9 hosted matrix](https://github.com/deehukong/pi-setup/actions/runs/522270
 - [x] Add `/pi-resume <milestone-id>` using the M5 verified pause, next task, normal confirmation and shared correction budget. No new journal, automatic continuation, claim clearing or replay of uncertain work.
 - [x] Verify the existing M5 entry point and new commands in isolated projects. See [M10 evidence and recovery](docs/m10-verification.md).
 
+The [M10 hosted matrix](https://github.com/deehukong/pi-setup/actions/runs/52232537421) passed all eight jobs on `a4c4b4a`.
+
+## M11 — Check and review existing work
+
+- [x] Add opt-in `/pi-verify` for a single confirmed local Node gate without a model call.
+- [x] Add `/pi-review [focus]` for a confirmed first gate, one fresh read-only Reviewer over existing changes, and final checks after approval. Bind results to the observed workspace and invocation.
+- [x] Reuse shared claims, interruption handling, native dispatch and evidence checks. No Worker, corrections, execution approval or milestone progress. See [M11 evidence](docs/m11-verification.md).
+
 ## Workflow roadmap — not implemented
 
 These are proposed capabilities, **not** installed commands, execution permissions or a promise of specific syntax. Each needs its own design review, implementation approval and acceptance evidence. Keep the existing commands usable throughout.
 
 | Milestone | Proposed scope | Required boundary |
 | --- | --- | --- |
-| M11 | `/pi-verify`, `/pi-review`: standalone checks and independent review | Reuse the same fixed gate, fresh read-only Reviewer and revision checks. A standalone result is not implementation approval. |
 | M12 | `/pi-audit`, `/pi-revise`: assess project-wide gaps and correct selected findings | Audit read-only; separate verified findings from assumptions. Bind approved corrections to the observed revision and retain retry history. |
 | M13 | Additional language verification profiles | Select reviewed commands, not arbitrary shell text. Prove exit, output and interruption semantics per profile; missing tools must block. |
 | M14 | Bounded continuous milestone execution | Preserve the serial default. Require explicit scope, cost limits and stop conditions for any continuation policy. |

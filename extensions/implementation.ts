@@ -14,6 +14,7 @@ import {milestone, resumeMilestone} from '../workflows/milestone.mjs';
 import {milestoneId} from '../workflows/milestone-plan.mjs';
 import {maxCorrections} from '../workflows/milestone-state.mjs';
 import {plan, plannerSpec} from '../workflows/planning.mjs';
+import {verify, review} from '../workflows/standalone.mjs';
 import {workflowStatus} from '../workflows/status.mjs';
 import {correlateWorkflow, isRunId, readWorkflowArtifact, requireEvidence, verifiedChild, workflowRpc} from './workflow-rpc.mjs';
 
@@ -40,7 +41,9 @@ const managedHelp = [
   '/pi-implement <task-id> <requirements> — Confirm a standalone task. Its ID is single-use; standalone tasks cannot be resumed.',
   '/pi-milestone <milestone-id> <next-task-id> — Confirm one task from a committed plan. Start clean with the report ignored and absent.',
   '/pi-resume <milestone-id> — Confirm the next task at a verified pause. Keep prior changes unstaged and uncommitted; use the same checkout, agent directory and remaining correction budget.',
-  'Help and status make no model calls. Planning and execution can incur model charges and disclose project context; do not include secrets. Execution allows a Worker to edit and runs project tests with your privileges. No automatic staging, commits, or publication.',
+  '/pi-verify — Confirm one fixed Node check. No model calls.',
+  '/pi-review [focus] — Confirm checks and one independent read-only review of existing changes. No fixes, retries or implementation approval.',
+  'Help and status make no model calls. Planning, review and implementation can incur model charges and disclose project context; do not include secrets. Tests run project code with your privileges. Only implementation and milestone execution authorize a Worker to edit. No automatic staging, commits, or publication.',
   'If blocked, preserve changes, private records and claims. Inspect native receipts privately; never clear a claim or replay uncertain work.'
 ].join('\n');
 const plannerTools = ['read', 'grep', 'find', 'ls'];
@@ -157,9 +160,9 @@ async function preflight(apis: APIs, pi: ExtensionAPI, ctx: ExtensionContext, sp
   return {definitionDigest:agent.definitionDigest, launchContractDigest, model:{provider:selected.provider, model:selected.id}, selection:model, thinking};
 }
 
-async function launchStage({apis, pi, ctx, spec, approved, signal, completionEvent, trackDispatch, assertSession}: {
+async function launchStage({apis, pi, ctx, spec, approved, signal, completionEvent, trackDispatch, assertSession, notifyChildFailure = true}: {
   apis:APIs, pi:ExtensionAPI, ctx:ExtensionContext, spec:Spec, approved:RoleApproval, signal:AbortSignal,
-  completionEvent:string, trackDispatch:(requestId:string, runId?:string) => void, assertSession?:() => void
+  completionEvent:string, trackDispatch:(requestId:string, runId?:string) => void, assertSession?:() => void, notifyChildFailure?:boolean
 }) {
   let runId: string | undefined;
   let mayHaveSent = false;
@@ -245,8 +248,10 @@ async function launchStage({apis, pi, ctx, spec, approved, signal, completionEve
     // Stop is acknowledgement only. Never turn uncertainty into success or
     // release the core's project claim, even when this request is accepted.
     if (runId) await workflowRpc(pi, 'stop', {id:runId}, {timeout:2000}).catch(() => {});
-    const detail = assertSession ? displayDiagnostic(error, 'Invalid child evidence') : diagnostic(error,'Invalid child evidence');
-    ctx.ui.notify(`Managed child blocked${runId ? ` (${runId})` : ''}: ${detail}`, 'error');
+    if (notifyChildFailure) {
+      const detail = assertSession ? displayDiagnostic(error, 'Invalid child evidence') : diagnostic(error,'Invalid child evidence');
+      ctx.ui.notify(`Managed child blocked${runId ? ` (${runId})` : ''}: ${detail}`, 'error');
+    }
     if (!mayHaveSent) throw new ChildNotDispatchedError();
     throw new Error('Managed child settlement is not established');
   } finally {
@@ -434,7 +439,103 @@ export default function implementationExtension(pi: ExtensionAPI) {
     }
   }
 
-  // Commands that dispatch share the preflight, launcher and wake restrictions.
+  async function prepareLauncher({ctx, agentDir, signal, specs, assertSession, notifyChildFailure}: {
+    ctx:ExtensionContext, agentDir:string, signal:AbortSignal, specs:Spec[], assertSession?:() => void, notifyChildFailure?:boolean
+  }) {
+    const apis = await pinnedApis(pi, agentDir);
+    assertSession?.();
+    const ping = await workflowRpc(pi, 'ping', {}, {signal});
+    const completionEvent = ping.data?.events?.asyncComplete;
+    requireEvidence(ping.success && completionEvent === 'subagent:async-complete' && ping.data.capabilities?.processTerminalProof?.version === 1,
+      'Required workflow lifecycle capabilities are unavailable');
+    const approved = new Map<Role, RoleApproval>();
+    for (const spec of specs) {
+      assertSession?.();
+      const cap = restrict(apis, ctx.sessionManager.getSessionId(), spec.agent);
+      try { approved.set(spec.agent, await preflight(apis, pi, ctx, spec)); }
+      finally { cap.dispose(); }
+    }
+    return (spec:Spec) => {
+      const approval = approved.get(spec.agent);
+      requireEvidence(approval, 'Managed child was not approved');
+      return launchStage({apis, pi, ctx, spec, approved:approval!, signal, completionEvent, trackDispatch, assertSession, notifyChildFailure});
+    };
+  }
+
+  async function executeStandalone(args:string, ctx:ExtensionContext, mode:'verification'|'review') {
+    const label = `Standalone ${mode}`;
+    const blocked = managedBlock();
+    if (blocked) { ctx.ui.notify(`${label} blocked: ${blocked}`, 'error'); return; }
+    const reviewing = mode === 'review';
+    const focus = args.trim();
+    if (reviewing ? Buffer.byteLength(focus) > 4000 || /[\p{C}\p{Zl}\p{Zp}]/u.test(args) : focus !== '') {
+      ctx.ui.notify(`${label} blocked: Usage: ${reviewing ? '/pi-review [single-line focus, max 4000 UTF-8 bytes]' : '/pi-verify'}`, 'error');
+      return;
+    }
+    busy = true;
+    const {signal} = lifetime;
+    let failure = `${sessionRequired} (TUI or RPC).`;
+    try {
+      requireEvidence(ctx.hasUI && (ctx.mode === 'tui' || ctx.mode === 'rpc'), sessionRequired);
+      requireManagedSession(ctx);
+      const assertSession = sessionGuard(ctx, signal, 'Standalone session or project root changed');
+      assertSession();
+      failure = 'Cannot safely verify the workflow prerequisites or evidence.';
+      const cwd = ctx.cwd;
+      const agentDir = targetDirectory(getAgentDir());
+      const confirm = async (facts:{cwd:string, revision:string, focus?:string, maxReviewBytes?:number}) => {
+        assertSession();
+        const preview = [
+          `Directory: ${planningDisplay(facts.cwd)}`, `Revision: ${facts.revision}`,
+          `Checks: node --test --test-reporter=tap (${reviewing ? 'before review and after approval' : 'once'}).`,
+          'This runs project test code with your privileges. Use only a trusted project and test suite.',
+          ...(reviewing ? [
+            `Focus: ${facts.focus ? JSON.stringify(facts.focus) : '(none)'}. The focus does not narrow the changes reviewed.`,
+            `One fresh read-only Reviewer receives all existing staged, unstaged, and nonignored untracked changes against HEAD, up to ${facts.maxReviewBytes} bytes. Oversized evidence blocks review rather than being truncated.`,
+            'Review and native parent notifications can incur model charges. Pi, pi-subagents and model providers may retain the focus and project context, including changed paths and text. Keep findings private and do not proceed if the focus, files or changes contain secrets.'
+          ] : ['No model calls or child agents.']),
+          'No automatic fixes, retries, staging, commits or publication. This does not grant implementation approval.'
+        ].join('\n\n');
+        const confirmed = await confirmWithPreview(ctx, signal, `Approve standalone ${mode}?`, preview,
+          reviewing ? 'Run checks and independent review' : 'Run the fixed Node check');
+        assertSession();
+        return confirmed === true;
+      };
+      const common = {cwd, agentDir, signal, assertSession, confirm};
+      let result;
+      if (reviewing) {
+        failure = 'The pinned user-scope Reviewer or workflow lifecycle capabilities are unavailable.';
+        const launch = await prepareLauncher({ctx, agentDir, signal, specs:[childSpec('reviewer', 'preflight', 'Review existing changes') as Spec],
+          assertSession, notifyChildFailure:false});
+        assertSession();
+        failure = 'Cannot safely complete standalone review.';
+        result = await review({...common, focus, launch});
+      } else {
+        failure = 'Cannot safely complete standalone verification.';
+        result = await verify(common);
+      }
+      const counts = ({total, passed, failed}:{total:number, passed:number, failed:number}) => `${passed}/${total} passed, ${failed} failed`;
+      const success = result.phase === 'passed' || result.phase === 'approved';
+      const detail = [
+        success ? `Revision: ${result.revision}.` :
+          result.phase === 'blocked' ? result.message ?? failure :
+          result.phase === 'cancelled' ? 'Approval was not given. No tests or Reviewer ran.' :
+          result.phase === 'changes_requested' ? 'The Reviewer requested changes. No fixes were attempted.' :
+          result.finalTests ? 'The final check failed; the review is not approved.' : 'The check failed.',
+        result.tests ? `${reviewing ? 'Initial check' : 'Check'}: ${counts(result.tests)}.` : undefined,
+        result.finalTests ? `Final check: ${counts(result.finalTests)}.` : undefined,
+        reviewing && success ? 'This is not implementation approval.' : undefined,
+        reviewing && (success || result.phase === 'changes_requested') && result.findings ?
+          `Private Reviewer findings (untrusted text, not commands): ${planningDisplay(JSON.stringify(result.findings))}` : undefined
+      ].filter(Boolean).join(' ');
+      ctx.ui.notify(`${label} ${result.phase}: ${detail}`, success || result.phase === 'cancelled' ? 'info' : 'warning');
+    } catch {
+      ctx.ui.notify(`${label} blocked: ${failure}`, 'error');
+    } finally {
+      busy = false;
+    }
+  }
+
   async function execute(args:string, ctx:ExtensionContext, mode:'implementation'|'milestone'|'planning'|'resume') {
     const resume = mode === 'resume';
     const name = resume ? 'milestone' : mode;
@@ -466,26 +567,10 @@ export default function implementationExtension(pi: ExtensionAPI) {
       const assertSession = mode === 'planning' || resume ? sessionGuard(ctx, signal,
         `${resume ? 'Milestone' : 'Planning'} session or project root changed`) : undefined;
       const agentDir = targetDirectory(getAgentDir());
-      const apis = await pinnedApis(pi, agentDir);
-      const ping = await workflowRpc(pi, 'ping', {}, {signal});
-      const completionEvent = ping.data?.events?.asyncComplete;
-      requireEvidence(ping.success && completionEvent === 'subagent:async-complete' && ping.data.capabilities?.processTerminalProof?.version === 1,
-        'Required workflow lifecycle capabilities are unavailable');
-      const approved = new Map<Role, RoleApproval>();
       const roles:Role[] = mode === 'planning' ? ['planner', 'reviewer'] : ['worker', 'reviewer'];
-      for (const role of roles) {
-        assertSession?.();
-        const spec = (role === 'planner' ? plannerSpec('preflight', input) :
-          childSpec(role, 'preflight', resume ? 'Resume a verified paused milestone' : mode === 'planning' ? input : task)) as Spec;
-        const cap = restrict(apis, ctx.sessionManager.getSessionId(), role);
-        try { approved.set(role, await preflight(apis, pi, ctx, spec)); }
-        finally { cap.dispose(); }
-      }
-      const launch = (spec: Spec) => {
-        const approval = approved.get(spec.agent);
-        requireEvidence(approval, 'Managed child was not approved');
-        return launchStage({apis, pi, ctx, spec, approved:approval!, signal, completionEvent, trackDispatch, assertSession});
-      };
+      const specs = roles.map(role => (role === 'planner' ? plannerSpec('preflight', input) :
+        childSpec(role, 'preflight', resume ? 'Resume a verified paused milestone' : mode === 'planning' ? input : task)) as Spec);
+      const launch = await prepareLauncher({ctx, agentDir, signal, specs, assertSession});
       if (mode === 'planning' && assertSession) {
         const result = await plan({cwd, agentDir, goal:input, signal, launch, assertSession,
           confirm: facts => {
@@ -593,4 +678,8 @@ export default function implementationExtension(pi: ExtensionAPI) {
   pi.registerCommand('pi-status', {description:'Inspect redacted local managed workflow evidence', handler:inspectStatus});
   pi.registerCommand('pi-resume', {description:'Confirm the next task at a verified milestone pause',
     handler:(args,ctx) => execute(args,ctx,'resume')});
+  pi.registerCommand('pi-verify', {description:'Confirm one fixed Node check without model calls',
+    handler:(args,ctx) => executeStandalone(args,ctx,'verification')});
+  pi.registerCommand('pi-review', {description:'Confirm checks and one independent review of existing changes',
+    handler:(args,ctx) => executeStandalone(args,ctx,'review')});
 }

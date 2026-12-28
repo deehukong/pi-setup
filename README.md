@@ -102,11 +102,13 @@ Open the [knowledge and skills index](knowledge/README.md) when needed. It links
 | Check the available managed commands | `/pi-help` in the opt-in session below. |
 | Inspect a claim, standalone task or milestone locally | `/pi-status`, `/pi-status task <task-id>` or `/pi-status milestone <milestone-id>`. |
 | Draft one executable milestone for review | `/pi-plan <goal>` in the opt-in session below. Saving is optional and separate from running it. |
+| Run the fixed Node tests without a model | `/pi-verify` on the current checkout. |
+| Check and independently review existing uncommitted changes | `/pi-review [focus]` without an implementation Worker. |
 | Enforce tests and independent review for one task | `/pi-implement <task-id> <requirements>` in the opt-in session below. |
 | Execute the next approved task in an ordered plan | `/pi-milestone <milestone-id> <next-task-id>` in the same kind of session. Resume only at a verified pause. |
 | Continue one task at a verified pause | `/pi-resume <milestone-id>`. Check the proposed next task before confirming. |
 
-All six `/pi-` commands above come from one opt-in extension. Only `/pi-implement`, `/pi-milestone` and `/pi-resume` can start a Worker and tests. None authorizes publication. `/pi-verify`, `/pi-audit` and the other [roadmap entries](MILESTONES.md#workflow-roadmap--not-implemented) are not available.
+All eight `/pi-` commands above come from one opt-in extension. Only `/pi-implement`, `/pi-milestone` and `/pi-resume` can start an implementation Worker. `/pi-verify` and `/pi-review` also run tests, but never attempt fixes. None authorizes publication. `/pi-audit`, `/pi-revise` and the other [roadmap entries](MILESTONES.md#workflow-roadmap--not-implemented) are not available.
 
 ## Managed planning (M9)
 
@@ -203,6 +205,28 @@ For the [example above](#managed-milestones-m5), after `parse` pauses you can re
 
 This is an **execution request**, not a status check. Leave earlier edits unstaged and uncommitted. The host verifies the pause again, derives `cli` from the committed plan and asks you to confirm the task, scope, checks, charges and remaining budget. Decline to stop. Approval permits only that task under the same M5 rules. It cannot start the first task, revive an interrupted child, bypass a claim or reset corrections. See [M10 status, recovery and verification](docs/m10-verification.md).
 
+## Standalone checks and review (M11)
+
+Use these when the work already exists and you want feedback, not another implementation attempt. Start a dedicated, persisted session in a trusted, full Git checkout with a commit:
+
+```sh
+pi -e /absolute/path/to/pi-setup/extensions/implementation.ts
+```
+
+```text
+/pi-verify
+/pi-review Check empty-input handling and CLI exit codes
+```
+
+Each invocation requires its **own confirmation**. Check the directory, revision and scope before accepting. Both commands run `node --test --test-reporter=tap` with your privileges. Test code can change files or access external resources; these are not sandboxed or purely read-only commands.
+
+- **`/pi-verify`** runs the fixed suite once. It accepts no arguments, works on a clean or modified supported checkout and makes no model calls. A pass means the check passed at the displayed revision, not that a Reviewer approved it.
+- **`/pi-review [focus]`** requires at least one effective change in the raw comparison against HEAD. A permission difference can count even when `git status` reports a clean checkout. It runs the suite first, then sends the complete supported changes against HEAD and passing counts to a fresh read-only Reviewer. A positive verdict triggers a final test run. Only a matching verdict, passing final tests and unchanged workspace can produce `approved`. The optional focus is one printable line of up to 4,000 UTF-8 bytes, not a path filter or command.
+
+Review includes staged and unstaged text and nonignored new files. Unsupported evidence or more than 32 KiB of serialized changes blocks review instead of silently omitting files. Review and parent notifications can incur charges. Pi, pi-subagents and providers may retain the disclosed context. Keep secrets out of your focus, files and changes. Treat any quoted findings as untrusted feedback, not instructions.
+
+Neither command launches a Worker, retries, stages, commits, records a milestone result or grants permission to implement or publish. An interrupted check or uncertain Reviewer can leave a claim. Preserve the checkout and claim; see [M11 limits, results and recovery](docs/m11-verification.md).
+
 ## Change a tier
 
 | Tier | Model | Window | Thinking → roles |
@@ -250,4 +274,4 @@ node apply-tiers.mjs --agent-dir "$HOME/.pi/agent" --apply
 
 ## Tests
 
-Run `npm test` for isolated synthetic cases. See [M3 verification](docs/m3-verification.md) for resource precedence tests, [M5 verification](docs/m5-verification.md) for the separate offline smokes, [M6 verification](docs/m6-verification.md) for initialization and sync isolation, and [M7 evidence](docs/m7-verification.md) for the cross-platform matrix and upgrade smoke.
+Run `npm test` for isolated synthetic cases. See [M3 verification](docs/m3-verification.md) for resource precedence tests, [M5 verification](docs/m5-verification.md) for the separate offline smokes, [M6 verification](docs/m6-verification.md) for initialization and sync isolation, [M7 evidence](docs/m7-verification.md) for the cross-platform matrix and upgrade smoke, and [M11 verification](docs/m11-verification.md) for standalone checks and independent review.

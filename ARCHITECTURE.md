@@ -115,6 +115,12 @@ The [future workflow commands](MILESTONES.md#workflow-roadmap--not-implemented) 
 
 `/pi-resume` does not accept a status result, task override or previous authorization. `workflows/milestone.mjs` derives the next task from a verified pause, asks the operator to confirm it and checks the same evidence under the project claim. The existing M5 executor then handles that single task. There is no other executor, retry allowance or recovery journal. See [M10 evidence](docs/m10-verification.md).
 
+### M11 standalone verification and review
+
+`workflows/standalone.mjs` has two one-shot paths. Both bind explicit consent to the current workspace, use the same exclusive project claim and fixed Node gate, and check the Git identity and working revision across transitions. `/pi-verify` needs no model, native child preflight or textual diff. `/pi-review` requires bounded complete evidence of nonempty changes. A passing first check admits a single fresh built-in Reviewer using the shared native launcher. Its typed response must match an invocation-specific digest over the claim token, focus, Git evidence and counts. The displayed workspace revision and this review binding serve different purposes. A matching approval is provisional until the final gate passes at the same revision.
+
+These flows do not enter an implementation attempt, invoke a Worker, spend a correction, create a task journal or advance M5. Their local result is not recorded approval for any other workflow. Interrupted checks and uncertain dispatch keep the shared claim. See [M11 evidence and recovery](docs/m11-verification.md).
+
 ## Knowledge lifecycle
 
 The [on-demand Markdown index](knowledge/README.md) links existing guidance and native skills. Capture reusable lessons as private proposals. Remove identifying project details, check for duplicates, document scope, alternatives, evidence and last verification, and require explicit human approval of the sanitized text. Never harvest sessions automatically.
