@@ -97,7 +97,7 @@ Each attempt has a private intent record before Worker dispatch. A linked sequen
 
 ### M8 audit and expansion boundaries
 
-Keep the [two execution commands](docs/m8-verification.md) opt-in. One host checks admission and confirmation, while upstream Pi and pi-subagents resolve roles, scope tools and run children. The shared implementation attempt owns verification and independent review. A standalone task consumes an ID once; a milestone uses its own validated chain and a single correction budget across tasks. Neither policy can resume an interrupted test by launching another writer.
+Keep the [M4 and M5 execution paths](docs/m8-verification.md) opt-in. One host checks admission and confirmation, while upstream Pi and pi-subagents resolve roles, scope tools and run children. The shared implementation attempt owns verification and independent review. A standalone task consumes an ID once; a milestone uses its own validated chain and a single correction budget across tasks. Neither policy can resume an interrupted test by launching another writer.
 
 An observed Git baseline includes the HEAD commit, symbolic identity, staged entries and index flags in addition to raw working file evidence. Compare these at the same boundaries in both flows. A content fingerprint alone cannot distinguish a same-commit branch switch. Reject intent-to-add rather than trying to present it as a staged empty file. A malformed test result is not a correctable failure, and ambiguous native JSON cannot establish child settlement.
 
@@ -108,6 +108,12 @@ The [future workflow commands](MILESTONES.md#workflow-roadmap--not-implemented) 
 `/pi-plan` uses the same opt-in adapter, user-scope preflight, project claim, native dispatch and settlement checks, but **not** the implementation attempt. The package Planner and built-in Reviewer get fresh contexts and read-only tools. The host asks at most two clarification questions. It checks tracked citations, not the completeness of project inspection. `workflows/milestone-plan.mjs` validates the same M5 manifest and ownership rules for proposed and committed plans.
 
 `workflows/planning.mjs` binds the Reviewer’s response to this invocation, Git baseline, goal, answers, sources, summary, destinations and exact canonical manifest. Only a second human decision may pass those bytes to `workflows/planning-files.mjs` for create-only publication and readback. There is no new journal, retry budget, Worker, test gate or execution permission. M5 still requires its own committed plan, ignored report path, clean checkout and task-specific consent. See [planning evidence](docs/m9-verification.md).
+
+### M10 inspection and resume boundary
+
+`/pi-help` is a static command guide. `/pi-status` reads existing evidence through `workflows/status.mjs` without launching a child, running project tests or acquiring a claim. A project-level query reports claim presence, not process liveness. A standalone approval is historical: the M4 journal does not preserve the original symbolic HEAD and index flags. For M5, reuse receipt replay, Git identity, ownership and scope checks. Verify a published report against both the recorded digest and the report reconstructed from the validated task history. Never surface raw private records or filesystem errors in a status message.
+
+`/pi-resume` does not accept a status result, task override or previous authorization. `workflows/milestone.mjs` derives the next task from a verified pause, asks the operator to confirm it and checks the same evidence under the project claim. The existing M5 executor then handles that single task. There is no other executor, retry allowance or recovery journal. See [M10 evidence](docs/m10-verification.md).
 
 ## Knowledge lifecycle
 

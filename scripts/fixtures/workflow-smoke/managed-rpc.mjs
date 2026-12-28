@@ -4,7 +4,7 @@ import {once} from 'node:events';
 import {createInterface} from 'node:readline';
 
 export async function runManagedRpc({pi, extension, project, env, task, revision, approved, id='managed-smoke',
-  releaseLateWorker, releaseParentWrite, forbiddenDiagnostic, milestone}) {
+  releaseLateWorker, releaseParentWrite, forbiddenDiagnostic, milestone, resume=false}) {
   const child = spawn(process.execPath, [pi, '--mode', 'rpc', '-e', extension], {
     cwd:project, env, stdio:['pipe', 'pipe', 'pipe'], timeout:90000
   });
@@ -21,6 +21,7 @@ export async function runManagedRpc({pi, extension, project, env, task, revision
       if (entry.type === 'extension_ui_request' && entry.method === 'confirm') {
         assert(!prompt, 'Duplicate confirmation');
         assert.equal(entry.title, milestone ? 'Approve managed milestone?' : 'Approve managed implementation?');
+        if (resume) assert.match(entry.message,/resume/i);
         const scope = milestone ? [`Milestone: ${id}. Run only task: ${task}.`, JSON.stringify(milestone.plan),
           milestone.planDigest, `Shared corrections remaining: ${milestone.remaining} of 2`, `milestones/${id}.report.json`]
           : [`Task ID: ${id}`, task];
@@ -66,7 +67,8 @@ export async function runManagedRpc({pi, extension, project, env, task, revision
       releaseParentWrite?.();
     }
   });
-  send({id:'managed', type:'prompt', message:`/${milestone ? 'pi-milestone' : 'pi-implement'} ${id} ${task}`});
+  const message = resume ? `/pi-resume ${id}` : `/${milestone ? 'pi-milestone' : 'pi-implement'} ${id} ${task}`;
+  send({id:'managed', type:'prompt', message});
   const [code, signal] = await result;
   assert(!forbiddenDiagnostic || ![stderr,...notices].some(text=>text.includes(forbiddenDiagnostic)),
     'Sensitive settings content was exposed in a diagnostic');

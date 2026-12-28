@@ -9,11 +9,12 @@ import {StringDecoder} from 'node:string_decoder';
 const maxBuffer = 8 * 1024 * 1024;
 export const maxReviewBytes = 32 * 1024;
 const decode = new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
-const options = cwd => ({cwd,timeout:15000,killSignal:'SIGKILL',maxBuffer,stdio:['ignore','pipe','pipe']});
+const gitOptions = cwd => ({cwd,env:{...process.env,GIT_NO_LAZY_FETCH:'1'},timeout:15000,killSignal:'SIGKILL',
+  maxBuffer,stdio:['ignore','pipe','pipe']});
 export const digest = data => createHash('sha256').update(data).digest('hex');
 
 function gitBytes(cwd,...args) {
-  const result = spawnSync('git',['--no-optional-locks','--no-replace-objects','-c','core.fsmonitor=false',...args],options(cwd));
+  const result = spawnSync('git',['--no-optional-locks','--no-replace-objects','-c','core.fsmonitor=false',...args],gitOptions(cwd));
   if (result.error || result.status !== 0) throw new Error('Git evidence unavailable');
   return result.stdout;
 }
@@ -25,7 +26,7 @@ const records = text => text.split('\0').filter(Boolean);
 // to hide an ignore rule that would mask a later untracked replacement.
 export function ignoredPaths(cwd,paths) {
   const result = spawnSync('git',['--no-optional-locks','--no-replace-objects','-c','core.fsmonitor=false',
-    'check-ignore','--no-index','-z','--stdin'],{...options(cwd),stdio:['pipe','pipe','pipe'],input:paths.join('\0')+'\0'});
+    'check-ignore','--no-index','-z','--stdin'],{...gitOptions(cwd),stdio:['pipe','pipe','pipe'],input:paths.join('\0')+'\0'});
   if (result.error || ![0,1].includes(result.status)) throw new Error('Git ignore evidence unavailable');
   return new Set(records(decode.decode(result.stdout)));
 }

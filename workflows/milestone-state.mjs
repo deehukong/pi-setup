@@ -1,10 +1,11 @@
 // Append-only private attempt and task receipts. Only a verified task
 // boundary permits a subsequent invocation; intent alone never authorizes replay.
 import {randomUUID} from 'node:crypto';
-import {closeSync,fsyncSync,lstatSync,mkdirSync,openSync,readdirSync,renameSync,writeFileSync} from 'node:fs';
+import {closeSync,fsyncSync,lstatSync,mkdirSync,openSync,opendirSync,renameSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {readLocal,safeDirectory} from '../lib/transactions.mjs';
+import {safeDirectory} from '../lib/transactions.mjs';
 import {digest} from './gates.mjs';
+import {readWorkflowEvidence} from './implementation.mjs';
 
 export const maxCorrections = 2;
 const hex = value => typeof value==='string' && /^[a-f0-9]{64}$/.test(value);
@@ -12,7 +13,7 @@ const runId = value => typeof value==='string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){
 export const exactKeys = (value,...keys) => value && typeof value==='object' && !Array.isArray(value) &&
   Reflect.ownKeys(value).length===keys.length && keys.every(key=>Object.hasOwn(value,key));
 const count = value => Number.isSafeInteger(value) && value>=0;
-const counts = value => exactKeys(value,'total','passed','failed') && count(value.total) && count(value.passed) &&
+export const validTestCounts = value => exactKeys(value,'total','passed','failed') && count(value.total) && count(value.passed) &&
   count(value.failed) && value.total>0 && value.passed+value.failed===value.total;
 const settledReasons = new Set(['worker_not_completed','review_not_approved','corrections_exhausted','child_not_dispatched',
   'invalid_evidence_or_drift','out_of_scope','required_output_missing']);
@@ -56,11 +57,11 @@ function replay(events,plan,planDigest) {
         hex(event.revision) && Array.isArray(event.children) && event.children.length<=2 &&
         event.children.every(id=>runId(id) && !state.children.includes(id)) && new Set(event.children).size===event.children.length &&
         // Tests require an effective task change. Only passed tests admit a second child.
-        (event.tests===null ? event.children.length<=1 : counts(event.tests) && event.revision!==taskRevision &&
+        (event.tests===null ? event.children.length<=1 : validTestCounts(event.tests) && event.revision!==taskRevision &&
           (event.children.length===1 || event.children.length===2 && event.tests.failed===0)) &&
         (event.verdict===null || ['approve','changes_requested','blocked'].includes(event.verdict) &&
           event.tests?.failed===0 && event.children.length===2) &&
-        (event.finalTests===null || counts(event.finalTests) && event.verdict==='approve'));
+        (event.finalTests===null || validTestCounts(event.finalTests) && event.verdict==='approve'));
       const correctionNeeded = event.tests?.failed>0 || event.verdict==='changes_requested' || event.finalTests?.failed>0;
       if (event.outcome==='approved') {
         requireState(event.reason===null && event.revision!==taskRevision && event.verdict==='approve' && event.finalTests?.failed===0);
@@ -83,6 +84,7 @@ function replay(events,plan,planDigest) {
       requireState(state.phase==='verified' && exactKeys(event,'kind','revision','reportDigest') &&
         event.revision===state.revision && hex(event.reportDigest));
       state.phase = 'approved';
+      state.reportDigest = event.reportDigest;
       break;
     default:
       throw new MilestoneCheckpointError();
@@ -98,22 +100,28 @@ export function milestoneCheckpoint(root,plan,planDigest) {
   const tip = `${dir}.tip`;
   const limit = 2*(plan.tasks.length+maxCorrections)+2;
   function read() {
-    safeDirectory(dir);
-    const witness = lstatSync(tip,{throwIfNoEntry:false});
-    if (!lstatSync(dir,{throwIfNoEntry:false})) { requireState(!witness); return []; }
-    requireState(witness?.size===64);
-    const names = readdirSync(dir).sort();
-    requireState(names.length>0 && names.length<=limit && names.every((name,i)=>name===recordName(i)));
+    requireState(safeDirectory(dir)===dir);
+    const witness = readWorkflowEvidence(tip,64);
+    if (!lstatSync(dir,{throwIfNoEntry:false})) { requireState(witness===undefined); return []; }
+    requireState(hex(witness));
+    const handle = opendirSync(dir);
+    const names = [];
+    try {
+      for (let entry; (entry=handle.readSync())!==null;) {
+        requireState(names.length<limit);
+        names.push(entry.name);
+      }
+    } finally { handle.closeSync(); }
+    names.sort();
+    requireState(names.length>0 && names.every((name,i)=>name===recordName(i)));
     const records = names.map(name=>{
-      const path = join(dir,name);
-      requireState(lstatSync(path).size<=recordLimit);
-      const text = readLocal(path);
+      const text = readWorkflowEvidence(join(dir,name),recordLimit);
       requireState(typeof text==='string');
       return text;
     });
     // The chain detects changes to retained entries; the separate tip detects
     // a missing suffix that might otherwise re-open already spent corrections.
-    requireState(readLocal(tip)===digest(records.at(-1)));
+    requireState(witness===digest(records.at(-1)) && readWorkflowEvidence(tip,64)===witness);
     return records;
   }
   let records, events, state;
@@ -128,17 +136,20 @@ export function milestoneCheckpoint(root,plan,planDigest) {
     state = replay(events,plan,planDigest);
   } catch { throw new MilestoneCheckpointError(); }
 
-  function verify(claim) {
+  function verifySnapshot() {
     try {
-      claim.verify();
       const now = read();
       requireState(now.length===records.length && now.every((text,i)=>text===records[i]));
     } catch { throw new MilestoneCheckpointError(); }
   }
+  function verify(claim) {
+    try { claim.verify(); } catch { throw new MilestoneCheckpointError(); }
+    verifySnapshot();
+  }
   return {
     get state() { return state; },
     get fingerprint() { return records.length ? digest(records.at(-1)) : null; },
-    verify,
+    verifySnapshot,verify,
     append(claim,event) {
       try {
         verify(claim);
@@ -153,7 +164,7 @@ export function milestoneCheckpoint(root,plan,planDigest) {
         const nextTip = records.length ? `${tip}.${randomUUID()}` : tip;
         writeFileSync(nextTip,digest(text),{mode:0o600,flag:'wx',flush:true});
         if (records.length) {
-          requireState(readLocal(tip)===previous);
+          requireState(readWorkflowEvidence(tip,64)===previous);
           renameSync(nextTip,tip);
         }
         flushDirectory(root);

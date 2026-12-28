@@ -11,6 +11,7 @@ import {startMockProvider, syntheticSettingsMarker} from './fixtures/workflow-sm
 import {runManagedRpc} from './fixtures/workflow-smoke/managed-rpc.mjs';
 import {prepareMilestone, verifyMilestone} from './fixtures/workflow-smoke/milestone-check.mjs';
 import {verifyPlanning} from './fixtures/workflow-smoke/planning-check.mjs';
+import {inspect} from './fixtures/workflow-smoke/status-check.mjs';
 import {digest} from '../workflows/gates.mjs';
 
 const pins = JSON.parse(readFileSync(new URL('../config/dependencies.json', import.meta.url)));
@@ -104,13 +105,20 @@ try {
   }
   json('models.json', models(provider.baseUrl));
   if (milestone) {
-    await verifyMilestone({pi,extension,env,project,agent,provider,fingerprint});
+    // Keep --plan's direct M5 handoff; --milestone also checks the resume command.
+    await verifyMilestone({pi,extension,env,project,agent,provider,fingerprint,resume:!planning});
     console.log(`PASS ${planning ? 'planning and ' : ''}milestone smoke: Pi ${pins.pi.version} / pi-subagents ${pins.subagents.version} / ${process.platform}/${process.arch} Node ${process.versions.node}`);
   } else if (managed) {
     const initial = fingerprint();
     const args = {pi, extension, project, env,
       task:'FIXTURE:managed Create worker-write.txt with the required content.', revision:initial.revision};
     const state = join(agent, 'pi-setup', 'implementation', digest(project));
+    const local = {pi,extension,env,project,provider,fingerprint};
+    const help = await inspect(local,'/pi-help',/^Managed help:/);
+    for (const name of ['help','status','plan','implement','milestone','resume']) assert(help.includes(`/pi-${name}`));
+    await inspect(local,'/pi-status',/^Managed status:.*unclaimed/is);
+    await inspect(local,'/pi-status task managed-smoke',/^Managed status:.*not found/is);
+    await inspect(local,'/pi-status task sensitive-fixture extra',/^Managed status:.*usage/is);
     const decline = await runManagedRpc({...args, approved:false});
     assert.match(decline.terminal, /Approval required/);
     assert(!existsSync(state) && !existsSync(env.WORKFLOW_SMOKE_TEST_LOG));
@@ -137,6 +145,9 @@ try {
     assert.equal(readFileSync(env.WORKFLOW_SMOKE_TEST_LOG, 'utf8'), 'tested\ntested\n');
     assert(!existsSync(join(state, 'active')) && !existsSync(join(agent, 'trust.json')));
     assert(!existsSync(join(project, 'reviewer-write.txt')));
+    const summary = await inspect(local,'/pi-status task managed-smoke',/^Managed status:.*recorded approval/is);
+    assert.match(summary,/not resumable/i);
+    await inspect(local,'/pi-resume managed-smoke',/^Managed milestone blocked:/);
     const requests = provider.verify();
     const tools = ['contact_supervisor', 'find', 'grep', 'ls', 'read', 'structured_output'];
     assert.deepEqual(requests[0].inventory, [...tools, 'bash', 'edit', 'write'].sort());
@@ -189,7 +200,10 @@ try {
     assert.equal(lostRecord.reason,'child_evidence_uncertain');
     assert.deepEqual(lostRecord.children,[]);
     assert.equal(readFileSync(env.WORKFLOW_SMOKE_TEST_LOG,'utf8'),'tested\ntested\ntested\n');
+    await inspect(local,'/pi-status task managed-lost',/^Managed status:.*\bclaimed\b/is);
+    await inspect(local,'/pi-resume managed-lost',/^Managed milestone blocked:/);
     provider.verify('lost');
+    console.log('Verified local help, redacted task status and claim protection without approval requests or model calls.');
     console.log(JSON.stringify({declined:true, journal, stages, requests, parentRequests:provider.parentRequests,
       successfulNativeWake:{startedBeforeStatusReply:true, unrelatedStartDidNotClearGuard:true, lateParentWriteBlocked:true},
       preDispatchRejection:{claimReleased:true, sensitiveDiagnosticRedacted:true},

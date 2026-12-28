@@ -1,11 +1,10 @@
-// One explicitly named task per invocation. Child execution and evidence
+// One explicitly confirmed task per invocation. Child execution and evidence
 // correlation remain the native adapter's responsibility, just as in M4.
-import {lstatSync,writeFileSync} from 'node:fs';
+import {writeFileSync} from 'node:fs';
 import {dirname,isAbsolute,join} from 'node:path';
-import {readLocal} from '../lib/transactions.mjs';
 import {CheckInterruptedError,digest,ignoredPaths,maxReviewBytes,revision,sameGitIdentity} from './gates.mjs';
 import {ChildNotDispatchedError,UncertainChildEvidenceError,claimImplementationProject,dispatchImplementationChild,
-  implementationAttempt,implementationProjectRoot} from './implementation.mjs';
+  implementationAttempt,implementationProjectClaimed,implementationProjectRoot,readWorkflowEvidence,requireWorkflowGitRoot} from './implementation.mjs';
 import {AdmissionError,admit,loadPlan,milestoneId,projectFile,validateOwnedPaths} from './milestone-plan.mjs';
 import {MilestoneCheckpointError,exactKeys,flushDirectory,maxCorrections,milestoneCheckpoint} from './milestone-state.mjs';
 
@@ -15,12 +14,13 @@ class TaskBoundaryError extends Error {
 
 function workspace(cwd,input,{review=false,published=false}={}) {
   const {manifest,report,planDigest,owned} = input;
-  const now = revision(cwd,{review,inventory:true});
   const paths = new Map();
   projectFile(cwd,manifest,paths);
+  const hasReport = Boolean(projectFile(cwd,report,paths));
+  const now = revision(cwd,{review,inventory:true});
   const entry = now.files.get(manifest);
   admit(entry?.tracked && entry.working?.endsWith(`:${planDigest}`),'Milestone manifest must match the committed plan');
-  admit(Boolean(projectFile(cwd,report,paths))===published && !now.files.has(report),'Milestone report must be absent and untracked before publication');
+  admit(hasReport===published && !now.files.has(report),'Milestone report must be absent and untracked before publication');
   const ignored = ignoredPaths(cwd,[...owned,report]);
   admit(ignored.has(report),'Milestone report destination must already be Git-ignored');
   validateOwnedPaths(cwd,input,now,ignored,paths);
@@ -32,19 +32,25 @@ function requireSameTree(now,expected) {
   if (expected.revision) admit(now.revision===expected.revision,'Milestone revision changed');
 }
 
-function eligible(checkpoint,now,input,taskId) {
-  const state = checkpoint.state;
-  if (state) {
-    admit(state.phase==='paused','Milestone is not at a resumable task boundary');
-    requireSameTree(now,{...state.start,revision:state.revision});
-  }
+function requireCompletedScope(now,input,state) {
   const done = state?.tasks.length ?? 0;
-  const task = input.plan.tasks[done];
-  admit(task?.id===taskId,'Only the next milestone task can be invoked');
   const priorFiles = new Set(input.plan.tasks.slice(0,done).flatMap(task=>task.files));
   const changes = JSON.parse(now.changes);
-  admit(changes.length===priorFiles.size && changes.every(row=>priorFiles.has(row.path)),
+  admit(changes.length===priorFiles.size && changes.every(row=>priorFiles.has(row.path) &&
+    row.indexMode===row.headMode && !Object.hasOwn(row,'indexEdits')),
     state ? 'Milestone checkpoint does not match completed scope' : 'Milestone requires a clean committed baseline');
+}
+
+function eligible(checkpoint,now,input,requestedTaskId) {
+  const state = checkpoint.state;
+  // An omitted task ID selects a task only from an existing verified pause.
+  if (state || requestedTaskId===undefined) {
+    admit(state?.phase==='paused','Milestone is not at a resumable task boundary');
+    requireSameTree(now,{...state.start,revision:state.revision});
+  }
+  const task = input.plan.tasks[state?.tasks.length ?? 0];
+  admit(task && (requestedTaskId===undefined || task.id===requestedTaskId),'Only the next milestone task can be invoked');
+  requireCompletedScope(now,input,state);
   return task;
 }
 
@@ -65,30 +71,59 @@ function acceptanceReport(input,state) {
     return [id,{criterionDigest:digest(criterion),dependsOn,files,tests,finalTests,verdict,revision,corrections}];
   }));
   const {tests,finalTests,verdict,revision} = state.tasks.at(-1);
-  return {version:1,id:input.plan.id,tasks,integrated:{verdict,revision,tests,finalTests},
-    corrections:state.corrections,remainingCorrections:maxCorrections-state.corrections};
+  return JSON.stringify({version:1,id:input.plan.id,tasks,integrated:{verdict,revision,tests,finalTests},
+    corrections:state.corrections,remainingCorrections:maxCorrections-state.corrections},null,2)+'\n';
+}
+
+// Inspection shares the M5 workspace, checkpoint and scope checks. Its result
+// is informational only; execution always takes its own admission snapshot.
+export function inspectMilestoneBoundary(cwd,root,id) {
+  const input = loadPlan(cwd,id);
+  const checkpoint = milestoneCheckpoint(root,input.plan,input.planDigest);
+  const state = checkpoint.state;
+  const phase = state?.phase ?? 'not started';
+  if (!['not started','paused','approved'].includes(phase)) return {phase:'blocked'};
+  const published = phase==='approved';
+  const now = workspace(cwd,input,{review:true,published});
+  if (published) {
+    requireSameTree(now,{...state.start,revision:state.revision});
+    requireCompletedScope(now,input,state);
+    const expected = acceptanceReport(input,state);
+    const report = readWorkflowEvidence(join(cwd,input.report),Buffer.byteLength(expected));
+    admit(report===expected && digest(report)===state.reportDigest,'Milestone report does not match published evidence');
+  } else eligible(checkpoint,now,input,state ? undefined : input.plan.tasks[0].id);
+  checkpoint.verifySnapshot();
+  return phase==='paused' ? {phase,done:state.tasks.length,total:input.plan.tasks.length,
+    remaining:maxCorrections-state.corrections} : {phase};
 }
 
 function admissionFailure(error) {
   return new Error(error instanceof AdmissionError || error instanceof MilestoneCheckpointError ? error.message : 'Milestone input or workspace evidence is unsafe');
 }
 
-export async function milestone(options) {
-  const required = ['cwd','agentDir','id','taskId','confirm','launch'];
+export const milestone = async options => executeMilestone(options,false);
+export const resumeMilestone = async options => executeMilestone(options,true);
+
+async function executeMilestone(options,resume) {
+  const required = ['cwd','agentDir','id',...(resume ? [] : ['taskId']),'confirm','launch'];
   admit((exactKeys(options,...required) || exactKeys(options,...required,'signal')), 'Invalid milestone options');
-  const {cwd,agentDir,id,taskId,confirm,launch,signal} = options;
+  const {cwd,agentDir,id,confirm,launch,signal} = options;
+  const requestedTaskId = resume ? undefined : options.taskId;
   admit(typeof cwd==='string' && isAbsolute(cwd) && typeof agentDir==='string' && isAbsolute(agentDir) &&
-    milestoneId(id) && milestoneId(taskId) && typeof confirm==='function' && typeof launch==='function' &&
+    milestoneId(id) && (resume || milestoneId(requestedTaskId)) && typeof confirm==='function' && typeof launch==='function' &&
     (signal===undefined || signal instanceof AbortSignal),'Invalid milestone options');
   admit(!signal?.aborted,'Milestone interrupted before admission');
-  let root,input,preview,initial;
+  let root,input,preview,initial,taskId;
   try {
     root = implementationProjectRoot(cwd,agentDir);
-    admit(!lstatSync(join(root,'active'),{throwIfNoEntry:false}),'Managed project is already claimed');
+    admit(!implementationProjectClaimed(root),'Managed project is already claimed');
+    if (resume) requireWorkflowGitRoot(cwd,{localObjects:true});
     input = loadPlan(cwd,id);
     preview = milestoneCheckpoint(root,input.plan,input.planDigest);
     initial = workspace(cwd,input,{review:true});
-    eligible(preview,initial,input,taskId);
+    taskId = eligible(preview,initial,input,requestedTaskId).id;
+    preview.verifySnapshot();
+    admit(!implementationProjectClaimed(root),'Managed project is already claimed');
   } catch (error) { throw admissionFailure(error); }
 
   let confirmed;
@@ -98,8 +133,11 @@ export async function milestone(options) {
   admit(confirmed===true,'Milestone approval required');
   admit(!signal?.aborted,'Milestone interrupted before admission');
   let claim;
-  try { claim = claimImplementationProject(root); }
-  catch { throw new Error('Managed project claim unavailable'); }
+  try {
+    admit(implementationProjectRoot(cwd,agentDir)===root,'Managed project state location changed');
+    if (resume) requireWorkflowGitRoot(cwd,{localObjects:true});
+    claim = claimImplementationProject(root);
+  } catch { throw new Error('Managed project claim unavailable'); }
 
   let checkpoint,task,taskStart;
   try {
@@ -107,7 +145,8 @@ export async function milestone(options) {
     admit(checkpoint.fingerprint===preview.fingerprint,'Milestone checkpoint changed during confirmation');
     taskStart = workspace(cwd,input,{review:true});
     requireSameTree(taskStart,initial);
-    task = eligible(checkpoint,taskStart,input,taskId);
+    task = eligible(checkpoint,taskStart,input,requestedTaskId);
+    admit(task.id===taskId,'Milestone task changed during confirmation');
     admit(!signal?.aborted,'Milestone interrupted before admission');
     checkpoint.verify(claim);
   } catch (error) {
@@ -116,7 +155,7 @@ export async function milestone(options) {
   }
 
   const result = (phase,fields) => ({phase,revision:checkpoint.state?.revision ?? initial.revision,
-    corrections:checkpoint.state?.corrections ?? 0,...fields});
+    corrections:checkpoint.state?.corrections ?? 0,...(resume ? {taskId} : {}),...fields});
   const retain = reason => result('blocked',{reason});
   const finish = (phase,fields) => { checkpoint.verify(claim); claim.release(); return result(phase,fields); };
   const append = event => checkpoint.append(claim,event);
@@ -171,12 +210,12 @@ export async function milestone(options) {
 
       publishing = true;
       stable(checkpoint.state.revision);
-      const text = JSON.stringify(acceptanceReport(input,checkpoint.state),null,2)+'\n';
+      const text = acceptanceReport(input,checkpoint.state);
       const file = join(cwd,input.report);
       writeFileSync(file,text,{flag:'wx',mode:0o600,flush:true});
       flushDirectory(dirname(file));
       stable(checkpoint.state.revision,false,true);
-      admit(readLocal(file)===text,'Milestone report changed during publication');
+      admit(readWorkflowEvidence(file,Buffer.byteLength(text))===text,'Milestone report changed during publication');
       append({kind:'published',revision:checkpoint.state.revision,reportDigest:digest(text)});
       return finish('approved',{report:input.report});
     }

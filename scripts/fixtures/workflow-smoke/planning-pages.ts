@@ -1,4 +1,4 @@
-// Exercise the real pager in a simulated TUI. Forward the rendered preview
+// Exercise the shared plan/resume pager in a simulated TUI. Forward the rendered preview
 // to the disposable RPC client for each explicit permission decision.
 import assert from 'node:assert/strict';
 import type {ExtensionAPI} from '@earendil-works/pi-coding-agent';
@@ -7,7 +7,7 @@ import implementation from '../../../extensions/implementation.ts';
 
 export default function planningPages(pi:ExtensionAPI) {
   implementation({...pi,registerCommand(name,command) {
-    if (name!=='pi-plan') return pi.registerCommand(name,command);
+    if (name!=='pi-plan' && name!=='pi-resume') return pi.registerCommand(name,command);
     pi.registerCommand(name,{...command,async handler(args,ctx) {
       let preview:string | undefined;
       const ui = {...ctx.ui,

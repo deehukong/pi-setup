@@ -1,6 +1,6 @@
 # Pi Setup delivery plan
 
-**M0–M8 are published through `72065ca`.** The fixes `fdea5af` and [`920361a`](docs/m4-verification.md#post-checkpoint-remediation) supersede the defective checkpoints `0433c6c` and `3f4afd7` respectively. See [M8](#m8--audit-and-consolidate-managed-workflows) for additional findings on the published baseline. M9 is implemented locally. M10–M16 are a design direction only. Approve implementation one milestone at a time. Do not use the live Pi installation as a test fixture.
+**M0–M9 are published through `36f74eb`.** The fixes `fdea5af` and [`920361a`](docs/m4-verification.md#post-checkpoint-remediation) supersede the defective checkpoints `0433c6c` and `3f4afd7` respectively. See [M8](#m8--audit-and-consolidate-managed-workflows) for additional findings on the published baseline. M10 is implemented locally. M11–M16 are a design direction only. Approve implementation one milestone at a time. Do not use the live Pi installation as a test fixture.
 
 ## M0 — Repository foundation
 
@@ -79,13 +79,20 @@ The [M8 hosted matrix](https://github.com/deehukong/pi-setup/actions/runs/522214
 - [x] Share the M5 v1 grammar and path checks. Bind independent Reviewer approval to the exact draft, scope and project baseline.
 - [x] Preview the complete draft and require separate permission to create a new manifest. No Worker, project tests, automatic execution or publication. See [M9 evidence and limitations](docs/m9-verification.md).
 
+The [M9 hosted matrix](https://github.com/deehukong/pi-setup/actions/runs/52227083345) passed all eight jobs on `36f74eb`.
+
+## M10 — Inspect progress and resume one eligible task
+
+- [x] Add `/pi-help` and local `/pi-status` for the project claim, a standalone task or a milestone. Redact private details. Never treat a report file alone as proof.
+- [x] Add `/pi-resume <milestone-id>` using the M5 verified pause, next task, normal confirmation and shared correction budget. No new journal, automatic continuation, claim clearing or replay of uncertain work.
+- [x] Verify the existing M5 entry point and new commands in isolated projects. See [M10 evidence and recovery](docs/m10-verification.md).
+
 ## Workflow roadmap — not implemented
 
 These are proposed capabilities, **not** installed commands, execution permissions or a promise of specific syntax. Each needs its own design review, implementation approval and acceptance evidence. Keep the existing commands usable throughout.
 
 | Milestone | Proposed scope | Required boundary |
 | --- | --- | --- |
-| M10 | `/pi-status`, `/pi-resume`, `/pi-help`: inspect progress and continue eligible work | Read and redact existing evidence. Resume only via normal confirmation at a verified boundary; no new journal, claim clearing or replay of uncertain work. |
 | M11 | `/pi-verify`, `/pi-review`: standalone checks and independent review | Reuse the same fixed gate, fresh read-only Reviewer and revision checks. A standalone result is not implementation approval. |
 | M12 | `/pi-audit`, `/pi-revise`: assess project-wide gaps and correct selected findings | Audit read-only; separate verified findings from assumptions. Bind approved corrections to the observed revision and retain retry history. |
 | M13 | Additional language verification profiles | Select reviewed commands, not arbitrary shell text. Prove exit, output and interruption semantics per profile; missing tools must block. |

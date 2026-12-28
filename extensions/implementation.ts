@@ -10,9 +10,11 @@ import {usesCheckout} from '../lib/packages.mjs';
 import {readLocal, targetDirectory} from '../lib/transactions.mjs';
 import {digest} from '../workflows/gates.mjs';
 import {ChildNotDispatchedError, childSpec, implement} from '../workflows/implementation.mjs';
-import {milestone} from '../workflows/milestone.mjs';
+import {milestone, resumeMilestone} from '../workflows/milestone.mjs';
+import {milestoneId} from '../workflows/milestone-plan.mjs';
 import {maxCorrections} from '../workflows/milestone-state.mjs';
 import {plan, plannerSpec} from '../workflows/planning.mjs';
+import {workflowStatus} from '../workflows/status.mjs';
 import {correlateWorkflow, isRunId, readWorkflowArtifact, requireEvidence, verifiedChild, workflowRpc} from './workflow-rpc.mjs';
 
 function configJson(read:() => string, label:string) {
@@ -27,6 +29,20 @@ function diagnostic(error:unknown, fallback:string) {
 const pins = configJson(() => readFileSync(new URL('../config/dependencies.json', import.meta.url), 'utf8'), 'dependency pins');
 const dispatchEntry = 'pi-setup.implementation-dispatch';
 const stageMs = 15 * 60 * 1000;
+const dialogMs = 120000;
+const sessionRequired = 'Use an idle, persisted Pi session at the trusted canonical Git project root';
+const managedHelp = [
+  'Managed help: Opt in with pi -e /absolute/path/to/pi-setup/extensions/implementation.ts.',
+  `${sessionRequired} (TUI or RPC). Dedicate it to this work and close other writers.`,
+  '/pi-help — Show this guide without reading workflow state.',
+  '/pi-status [task <task-id>|milestone <milestone-id>] — Inspect redacted local evidence (project status by default); no dispatch, tests or writes.',
+  '/pi-plan <goal> — Confirm a read-only Planner and independent Reviewer. Saving the exact reviewed draft requires separate consent and never starts execution.',
+  '/pi-implement <task-id> <requirements> — Confirm a standalone task. Its ID is single-use; standalone tasks cannot be resumed.',
+  '/pi-milestone <milestone-id> <next-task-id> — Confirm one task from a committed plan. Start clean with the report ignored and absent.',
+  '/pi-resume <milestone-id> — Confirm the next task at a verified pause. Keep prior changes unstaged and uncommitted; use the same checkout, agent directory and remaining correction budget.',
+  'Help and status make no model calls. Planning and execution can incur model charges and disclose project context; do not include secrets. Execution allows a Worker to edit and runs project tests with your privileges. No automatic staging, commits, or publication.',
+  'If blocked, preserve changes, private records and claims. Inspect native receipts privately; never clear a claim or replay uncertain work.'
+].join('\n');
 const plannerTools = ['read', 'grep', 'find', 'ls'];
 const readTools = [...plannerTools, 'contact_supervisor'];
 const roleTools = {worker:[...readTools, 'bash', 'edit', 'write'], reviewer:[...readTools, 'watchdog_diff'], planner:plannerTools};
@@ -229,7 +245,7 @@ async function launchStage({apis, pi, ctx, spec, approved, signal, completionEve
     // Stop is acknowledgement only. Never turn uncertainty into success or
     // release the core's project claim, even when this request is accepted.
     if (runId) await workflowRpc(pi, 'stop', {id:runId}, {timeout:2000}).catch(() => {});
-    const detail = assertSession ? planningDiagnostic(error, 'Invalid child evidence') : diagnostic(error,'Invalid child evidence');
+    const detail = assertSession ? displayDiagnostic(error, 'Invalid child evidence') : diagnostic(error,'Invalid child evidence');
     ctx.ui.notify(`Managed child blocked${runId ? ` (${runId})` : ''}: ${detail}`, 'error');
     if (!mayHaveSent) throw new ChildNotDispatchedError();
     throw new Error('Managed child settlement is not established');
@@ -245,13 +261,13 @@ function planningDisplay(text:string) {
     char === '\n' ? char : `\\u{${char.codePointAt(0)!.toString(16)}}`);
 }
 
-function planningDiagnostic(error:unknown, fallback:string) {
+function displayDiagnostic(error:unknown, fallback:string) {
   return error instanceof Error && !('code' in error) ? planningDisplay(diagnostic(error, fallback)).slice(0, 500) : fallback;
 }
 
 // Wrap without dropping spaces or the final empty line. The reviewed string
 // stays immutable; paging changes only the rows shown in the terminal.
-function planningPreviewRows(text:string, width:number) {
+function previewRows(text:string, width:number) {
   const segmenter = new Intl.Segmenter();
   const rows:string[] = [];
   for (const line of text.split('\n')) {
@@ -267,10 +283,8 @@ function planningPreviewRows(text:string, width:number) {
   return rows;
 }
 
-const planningDialogMs = 120000;
-
-async function previewPlanning(ctx:ExtensionContext, signal:AbortSignal, title:string, text:string, kind:'permission'|'question') {
-  const previewSignal = AbortSignal.any([signal, AbortSignal.timeout(planningDialogMs)]);
+async function previewText(ctx:ExtensionContext, signal:AbortSignal, title:string, text:string, kind:'permission'|'question') {
+  const previewSignal = AbortSignal.any([signal, AbortSignal.timeout(dialogMs)]);
   if (previewSignal.aborted) return false;
   const reviewed = await ctx.ui.custom<boolean>((tui, theme, keybindings, done) => {
     let page = 0, columns = 0, pageSize = 0, rows:string[] = [];
@@ -293,7 +307,7 @@ async function previewPlanning(ctx:ExtensionContext, signal:AbortSignal, title:s
           pageSize = 0;
           return [truncateToWidth('Enlarge the terminal, or cancel.', width)];
         }
-        if (width !== columns) rows = planningPreviewRows(text, width);
+        if (width !== columns) rows = previewRows(text, width);
         if (width !== columns || size !== pageSize) { page = 0; columns = width; pageSize = size; }
         const count = Math.ceil(rows.length / pageSize);
         return [theme.bold(truncateToWidth(`${page + 1}/${count} ${title}`, width)),
@@ -320,15 +334,20 @@ async function previewPlanning(ctx:ExtensionContext, signal:AbortSignal, title:s
   return reviewed === true && !previewSignal.aborted;
 }
 
-async function confirmPlanning(ctx:ExtensionContext, signal:AbortSignal, title:string, preview:string, action:string) {
+async function confirmWithPreview(ctx:ExtensionContext, signal:AbortSignal, title:string, preview:string, action:string) {
   signal.throwIfAborted();
   if (ctx.mode === 'tui') {
     // Native confirm has no scrolling; review every page before a separate
     // permission prompt whose default option cancels.
-    if (!await previewPlanning(ctx, signal, title, preview, 'permission')) return false;
-    return await ctx.ui.select(title, ['Cancel', action], {signal, timeout:planningDialogMs, blockedKind:'permission'}) === action;
+    if (!await previewText(ctx, signal, title, preview, 'permission')) return false;
+    return await ctx.ui.select(title, ['Cancel', action], {signal, timeout:dialogMs, blockedKind:'permission'}) === action;
   }
-  return ctx.ui.confirm(title, preview, {signal, timeout:planningDialogMs});
+  return ctx.ui.confirm(title, preview, {signal, timeout:dialogMs});
+}
+
+function requireManagedSession(ctx:ExtensionContext) {
+  requireEvidence(ctx.isIdle() && ctx.isProjectTrusted() && realpathSync.native(ctx.cwd) === ctx.cwd &&
+    ctx.sessionManager.getSessionFile(), sessionRequired);
 }
 
 export default function implementationExtension(pi: ExtensionAPI) {
@@ -372,44 +391,80 @@ export default function implementationExtension(pi: ExtensionAPI) {
   pi.on('agent_settled', () => { managedWake = false; });
   pi.on('tool_call', () => busy || pending.size || managedWake ? {block:true, reason:'Managed implementation owns this transition'} : undefined);
 
-  // All managed entry points share the session guard, preflight and native launcher.
-  async function execute(args:string, ctx:ExtensionContext, mode:'implementation'|'milestone'|'planning') {
-    const label = `Managed ${mode}`;
-    if (busy) { ctx.ui.notify(`${label} blocked: A managed command is already active.`, 'error'); return; }
-    if (pending.size) {
-      ctx.ui.notify(`${label} blocked: Prior dispatch is uncertain; close this dedicated session and reconcile its claim.`, 'error');
+  function sessionGuard(ctx:ExtensionContext, signal:AbortSignal, errorMessage:string) {
+    const cwd = ctx.cwd;
+    const sessionId = ctx.sessionManager.getSessionId();
+    const sessionFile = ctx.sessionManager.getSessionFile();
+    return () => {
+      signal.throwIfAborted();
+      requireEvidence(lifetime.signal === signal && ctx.isProjectTrusted() && ctx.cwd === cwd &&
+        realpathSync.native(cwd) === cwd && ctx.sessionManager.getSessionId() === sessionId &&
+        ctx.sessionManager.getSessionFile() === sessionFile, errorMessage);
+    };
+  }
+
+  function managedBlock() {
+    if (busy) return 'A managed command is already active.';
+    if (pending.size) return 'Prior dispatch is uncertain; close this dedicated session and reconcile its claim.';
+  }
+
+  async function inspectStatus(args:string, ctx:ExtensionContext) {
+    const blocked = managedBlock();
+    if (blocked) { ctx.ui.notify(`Managed status: ${blocked}`, 'error'); return; }
+    const input = args.trim();
+    const selector = /^(task|milestone) +(\S+)$/.exec(input);
+    if (input && !(selector && milestoneId(selector[2]))) {
+      ctx.ui.notify('Managed status: Usage: /pi-status [task <task-id>|milestone <milestone-id>]', 'error');
       return;
     }
+    let reading = false;
+    try {
+      requireEvidence(ctx.hasUI && (ctx.mode === 'tui' || ctx.mode === 'rpc'), sessionRequired);
+      requireManagedSession(ctx);
+      const assertSession = sessionGuard(ctx, lifetime.signal, sessionRequired);
+      assertSession();
+      reading = true;
+      const kind = selector ? (selector[1] === 'task' ? 'task' : 'milestone') : 'project';
+      const status = workflowStatus({cwd:ctx.cwd, agentDir:targetDirectory(getAgentDir()), kind,
+        ...(selector ? {id:selector[2]} : {})});
+      assertSession();
+      ctx.ui.notify(`Managed status: ${status}`, 'info');
+    } catch {
+      ctx.ui.notify(`Managed status: ${reading ? 'Cannot safely inspect managed workflow evidence. Preserve private records and claims.' : sessionRequired}`, 'error');
+    }
+  }
+
+  // Commands that dispatch share the preflight, launcher and wake restrictions.
+  async function execute(args:string, ctx:ExtensionContext, mode:'implementation'|'milestone'|'planning'|'resume') {
+    const resume = mode === 'resume';
+    const name = resume ? 'milestone' : mode;
+    const label = `Managed ${name}`;
+    const blocked = managedBlock();
+    if (blocked) { ctx.ui.notify(`${label} blocked: ${blocked}`, 'error'); return; }
     busy = true;
     const {signal} = lifetime;
     try {
       requireEvidence(ctx.hasUI && (ctx.mode === 'tui' || ctx.mode === 'rpc'),
-        `${mode === 'planning' ? label : 'Managed implementation'} requires an interactive confirmation`);
-      requireEvidence(ctx.isIdle() && ctx.isProjectTrusted() && realpathSync.native(ctx.cwd) === ctx.cwd &&
-        ctx.sessionManager.getSessionFile(), 'Use an idle, persisted Pi session at the trusted canonical Git project root');
+        `${mode === 'planning' || resume ? label : 'Managed implementation'} requires an interactive confirmation`);
+      requireManagedSession(ctx);
       const input = args.trim();
       const match = /^([a-z0-9][a-z0-9_-]{0,63})\s+([\s\S]+)$/.exec(input);
       if (mode === 'planning') {
         requireEvidence(input && Buffer.byteLength(input) <= 4000 && !/[\p{C}\p{Zl}\p{Zp}]/u.test(args),
           'Usage: /pi-plan <single-line goal, max 4000 UTF-8 bytes>');
+      } else if (resume) {
+        requireEvidence(milestoneId(input), 'Usage: /pi-resume <milestone-id>');
       } else if (mode === 'milestone') {
-        requireEvidence(match && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(match[2]), 'Usage: /pi-milestone <milestone-id> <next-task-id>');
+        requireEvidence(match && milestoneId(match[2]), 'Usage: /pi-milestone <milestone-id> <next-task-id>');
       } else {
         requireEvidence(match && match[2].length <= 4000 && !/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(match[2]),
           'Usage: /pi-implement <task-id> <requirements, max 4000 characters>');
       }
-      const [,id,task] = match ?? [];
+      const id = resume ? input : match?.[1];
+      const task = match?.[2];
       const cwd = ctx.cwd;
-      const assertSession = mode === 'planning' ? (() => {
-        const sessionId = ctx.sessionManager.getSessionId();
-        const sessionFile = ctx.sessionManager.getSessionFile();
-        return () => {
-          signal.throwIfAborted();
-          requireEvidence(lifetime.signal === signal && ctx.isProjectTrusted() && ctx.cwd === cwd &&
-            realpathSync.native(cwd) === cwd && ctx.sessionManager.getSessionId() === sessionId &&
-            ctx.sessionManager.getSessionFile() === sessionFile, 'Planning session or project root changed');
-        };
-      })() : undefined;
+      const assertSession = mode === 'planning' || resume ? sessionGuard(ctx, signal,
+        `${resume ? 'Milestone' : 'Planning'} session or project root changed`) : undefined;
       const agentDir = targetDirectory(getAgentDir());
       const apis = await pinnedApis(pi, agentDir);
       const ping = await workflowRpc(pi, 'ping', {}, {signal});
@@ -421,7 +476,7 @@ export default function implementationExtension(pi: ExtensionAPI) {
       for (const role of roles) {
         assertSession?.();
         const spec = (role === 'planner' ? plannerSpec('preflight', input) :
-          childSpec(role, 'preflight', mode === 'planning' ? input : task)) as Spec;
+          childSpec(role, 'preflight', resume ? 'Resume a verified paused milestone' : mode === 'planning' ? input : task)) as Spec;
         const cap = restrict(apis, ctx.sessionManager.getSessionId(), role);
         try { approved.set(role, await preflight(apis, pi, ctx, spec)); }
         finally { cap.dispose(); }
@@ -431,11 +486,11 @@ export default function implementationExtension(pi: ExtensionAPI) {
         requireEvidence(approval, 'Managed child was not approved');
         return launchStage({apis, pi, ctx, spec, approved:approval!, signal, completionEvent, trackDispatch, assertSession});
       };
-      if (assertSession) {
+      if (mode === 'planning' && assertSession) {
         const result = await plan({cwd, agentDir, goal:input, signal, launch, assertSession,
           confirm: facts => {
             assertSession();
-            return confirmPlanning(ctx, signal, 'Approve managed planning?', [
+            return confirmWithPreview(ctx, signal, 'Approve managed planning?', [
               `Directory: ${planningDisplay(facts.cwd)}`, `Revision: ${facts.revision}`, `Goal:\n${facts.goal}`,
               'Only a read-only Planner and a fresh read-only Reviewer may run. No Worker, tests or project writes are authorized by this confirmation.',
               'Model calls, including native parent notifications, can incur charges. Pi, pi-subagents and the model providers may receive and retain your goal, any answers, relevant project files, and the draft. Do not include secrets.',
@@ -447,15 +502,15 @@ export default function implementationExtension(pi: ExtensionAPI) {
             const title = `Planning question ${round}`;
             const disclosure = 'Submitting shares your answer with the Planner in a fresh run.';
             const text = planningDisplay(question);
-            if (ctx.mode === 'tui' && !await previewPlanning(ctx, signal, title, `${text}\n\n${disclosure}`, 'question')) return;
+            if (ctx.mode === 'tui' && !await previewText(ctx, signal, title, `${text}\n\n${disclosure}`, 'question')) return;
             assertSession();
             return ctx.ui.input(ctx.mode === 'tui' ? `${title}: ${disclosure}` : `${title}: ${text}\n${disclosure}`,
-              'Answer, or cancel', {signal, timeout:planningDialogMs});
+              'Answer, or cancel', {signal, timeout:dialogMs});
           },
           confirmSave: facts => {
             assertSession();
             requireEvidence(planningDisplay(facts.text) === facts.text, 'Draft contains text unsafe to display exactly');
-            return confirmPlanning(ctx, signal, 'Save reviewed milestone draft?', [
+            return confirmWithPreview(ctx, signal, 'Save reviewed milestone draft?', [
               `Directory: ${planningDisplay(facts.cwd)}`, `Create: ${facts.manifest} (never overwrite)`,
               `Revision: ${facts.revision}`, `SHA-256: ${facts.planDigest}`,
               `Summary: ${planningDisplay(facts.summary)}`,
@@ -481,23 +536,36 @@ export default function implementationExtension(pi: ExtensionAPI) {
       const common = {cwd:ctx.cwd, agentDir, id, signal, launch};
       const confirm = (facts:{revision:string,maxReviewBytes:number}, scope:string[], details:string) => {
         signal.throwIfAborted();
-        return ctx.ui.confirm(`Approve managed ${mode}?`, [
-          ...scope, `Directory: ${ctx.cwd}`, `Revision: ${facts.revision}`,
+        const title = `Approve managed ${name}?`;
+        const message = [
+          ...scope, `Directory: ${resume ? planningDisplay(ctx.cwd) : ctx.cwd}`, `Revision: ${facts.revision}`,
           'Checks: node --test --test-reporter=tap (before review and after approval; up to 2 correction rounds).',
           'This runs repository test code, allows the Worker to edit the working tree, and can incur model charges.',
           `The Reviewer and its model provider receive changed text and paths (up to ${facts.maxReviewBytes} bytes of evidence), including existing uncommitted changes. Pi, pi-subagents and the provider may retain this context. Do not proceed if any change or requirement contains secrets.`,
           'No staging, commits, or publication are authorized.', details
-        ].join('\n\n'), {signal, timeout:120000});
+        ].join('\n\n');
+        return resume ? confirmWithPreview(ctx, signal, title, message, 'Resume only the verified next task') :
+          ctx.ui.confirm(title, message, {signal, timeout:dialogMs});
       };
-      if (mode === 'milestone') {
-        const result = await milestone({...common, taskId:task, confirm:facts => confirm(facts, [
-          `Milestone: ${id}. Run only task: ${task}. Serial; no parallel writes.`,
-          `Shared corrections remaining: ${maxCorrections - facts.corrections} of ${maxCorrections}.`,
-          `Plan: milestones/${id}.json (${facts.planDigest}). Review covers all tasks through ${task}.`,
-          `On final approval, create milestones/${id}.report.json with task IDs, owned paths and verification evidence.`
-        ], `Scope and dependencies (JSON):\n${JSON.stringify(facts.plan)}`)});
+      if (name === 'milestone') {
+        const confirmMilestone = async (facts:{taskId:string, plan:object, planDigest:string, revision:string,
+          corrections:number, maxReviewBytes:number}) => {
+          assertSession?.();
+          const {taskId} = facts;
+          const confirmed = await confirm(facts, [
+            ...(resume ? [`Resume from the verified pause. Next task: ${taskId}.`] : []),
+            `Milestone: ${id}. Run only task: ${taskId}. Serial; no parallel writes.`,
+            `Shared corrections remaining: ${maxCorrections - facts.corrections} of ${maxCorrections}.`,
+            `Plan: milestones/${id}.json (${facts.planDigest}). Review covers all tasks through ${taskId}.`,
+            `On final approval, create milestones/${id}.report.json with task IDs, owned paths and verification evidence.`
+          ], `Scope and dependencies (JSON):\n${JSON.stringify(facts.plan)}`);
+          assertSession?.();
+          return confirmed;
+        };
+        const result = resume ? await resumeMilestone({...common, confirm:confirmMilestone}) :
+          await milestone({...common, taskId:task, confirm:confirmMilestone});
         const detail = result.phase === 'blocked' ? result.reason : `${result.revision}; ${result.corrections} corrections used`;
-        ctx.ui.notify(`${label} ${result.phase}: ${id}/${task} (${detail})${result.report ? ` Report: ${result.report}` : ''}`,
+        ctx.ui.notify(`${label} ${result.phase}: ${id}/${resume ? result.taskId : task} (${detail})${result.report ? ` Report: ${result.report}` : ''}`,
           result.phase === 'blocked' ? 'warning' : 'info');
       } else {
         const result = await implement({...common, task, confirm:facts => confirm(facts, [`Task ID: ${id}`], `Requirements:\n${task}`)});
@@ -505,8 +573,8 @@ export default function implementationExtension(pi: ExtensionAPI) {
           `${label} blocked: ${id} (${result.reason})`, result.phase === 'approved' ? 'info' : 'warning');
       }
     } catch (error) {
-      const detail = mode === 'planning' ? planningDiagnostic(error, 'Invalid planning input or evidence') :
-        diagnostic(error,'Invalid managed input or evidence');
+      const detail = mode === 'planning' ? displayDiagnostic(error, 'Invalid planning input or evidence') :
+        resume ? displayDiagnostic(error, 'Invalid managed milestone input or evidence') : diagnostic(error,'Invalid managed input or evidence');
       ctx.ui.notify(`${label} blocked: ${detail}`, 'error');
     } finally {
       busy = false;
@@ -518,4 +586,11 @@ export default function implementationExtension(pi: ExtensionAPI) {
     handler:(args,ctx) => execute(args,ctx,'milestone')});
   pi.registerCommand('pi-plan', {description:'Draft and independently review a milestone plan without executing it',
     handler:(args,ctx) => execute(args,ctx,'planning')});
+  pi.registerCommand('pi-help', {description:'Show managed workflow usage and recovery boundaries', handler:async (args,ctx) => {
+    if (args.trim()) ctx.ui.notify('Managed help: Usage: /pi-help', 'error');
+    else ctx.ui.notify(managedHelp, 'info');
+  }});
+  pi.registerCommand('pi-status', {description:'Inspect redacted local managed workflow evidence', handler:inspectStatus});
+  pi.registerCommand('pi-resume', {description:'Confirm the next task at a verified milestone pause',
+    handler:(args,ctx) => execute(args,ctx,'resume')});
 }

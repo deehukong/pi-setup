@@ -3,6 +3,7 @@ import {chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSy
 import {join} from 'node:path';
 import {digest} from '../../../workflows/gates.mjs';
 import {runManagedRpc} from './managed-rpc.mjs';
+import {inspect} from './status-check.mjs';
 
 export const plan = {version:1, id:'example', tasks:[
   {id:'first', criterion:'FIXTURE:managed-first Create worker-write.txt.', dependsOn:[], files:['worker-write.txt']},
@@ -21,12 +22,24 @@ export function prepareMilestone(project) {
 }
 
 // Each request creates a new, dedicated Pi process and persisted session.
-export async function verifyMilestone({pi,extension,env,project,agent,provider,fingerprint}) {
+export async function verifyMilestone({pi,extension,env,project,agent,provider,fingerprint,resume}) {
   const root = join(agent,'pi-setup','implementation',digest(project));
   const dir = join(root,`milestone-${digest(plan.id)}`);
   const start = fingerprint();
-  const invoke = (task,approved,remaining,revision) => runManagedRpc({pi,extension,env,project,
-    id:plan.id,task,approved,revision,milestone:{plan,planDigest:digest(manifest),remaining}});
+  const invoke = (task,approved,remaining,revision) => {
+    const continuing = resume && task==='second';
+    const entry = continuing && !approved ? join(import.meta.dirname,'planning-pages.ts') : extension;
+    return runManagedRpc({pi,extension:entry,env,project,id:plan.id,task,approved,revision,resume:continuing,
+      milestone:{plan,planDigest:digest(manifest),remaining}});
+  };
+  const local = {pi,extension,env,project,provider,fingerprint};
+  const status = expected => inspect(local,'/pi-status milestone example',expected);
+  const rejectResume = () => inspect(local,'/pi-resume example',/^Managed milestone blocked:/);
+  if (resume) {
+    await status(/^Managed status:.*not started/is);
+    await rejectResume();
+    await inspect(local,'/pi-resume example sensitive-fixture',/^Managed milestone blocked:.*usage/is);
+  }
   // Planning can leave an empty private directory after releasing its claim.
   const existingRoot = existsSync(root);
   if (existingRoot) assert.deepEqual(readdirSync(root),[]);
@@ -45,6 +58,29 @@ export async function verifyMilestone({pi,extension,env,project,agent,provider,f
   assert(!existsSync(join(root,'active')) && !existsSync(join(project,report)) && !existsSync(join(project,'z-second.txt')));
   assert.equal(readFileSync(env.WORKFLOW_SMOKE_TEST_LOG,'utf8'),'tested\n'.repeat(3));
 
+  if (resume) {
+    const notice = await status(/^Managed status:.*paused/is);
+    assert.match(notice,/1\/2/);
+    assert.match(notice,/1 correction/i);
+    assert.match(notice,/\bresumable\b/i);
+    const receipts = () => readdirSync(dir).sort().map(name=>digest(readFileSync(join(dir,name))));
+    const before = receipts();
+    const priorRequests = provider.requestCount;
+    const declinedResume = await invoke('second',false,1,paused.revision);
+    assert.equal(provider.requestCount,priorRequests);
+    assert.match(declinedResume.terminal,/Milestone approval required/);
+    assert.deepEqual(receipts(),before);
+    assert(!existsSync(join(root,'active')));
+    // Only the test harness introduces and then restores a synthetic drift.
+    const path = join(project,'worker-write.txt');
+    const previous = readFileSync(path);
+    writeFileSync(path,'sensitive-fixture changed');
+    await status(/^Managed status:.*(blocked|unavailable)/is);
+    await rejectResume();
+    writeFileSync(path,previous);
+    assert.deepEqual(fingerprint(),paused);
+    assert.equal(readFileSync(env.WORKFLOW_SMOKE_TEST_LOG,'utf8'),'tested\n'.repeat(3));
+  }
   const second = await invoke('second',true,1,paused.revision);
   assert.match(second.terminal,/^Managed milestone approved: example\/second /,JSON.stringify(second));
   const final = fingerprint();
@@ -67,6 +103,14 @@ export async function verifyMilestone({pi,extension,env,project,agent,provider,f
   const children = events.flatMap(e=>e.children ?? []);
   assert.equal(children.length,6);
   assert.equal(new Set(children).size,6);
+  if (resume) {
+    await status(/^Managed status:.*\bapproved\b/is);
+    await rejectResume();
+    writeFileSync(join(project,report),text+' ');
+    await status(/^Managed status:.*(blocked|unavailable)/is);
+    writeFileSync(join(project,report),text);
+    console.log('Verified redacted milestone status, pause-only resume, decline, drift and report tampering.');
+  }
   const requests = provider.verify('milestone');
   assert(requests.every(({inventory})=>!inventory.some(tool=>tool.startsWith('subagent'))));
   assert.equal(requests.filter(request=>request.rejectedWrite).length,3);

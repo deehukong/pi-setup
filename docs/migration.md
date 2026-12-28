@@ -34,6 +34,10 @@ Package installs are external steps, not part of the tier rollback journal. Exis
 
 M9 requires no settings migration. The [planning command](../README.md#managed-planning-m9) is available only with the explicitly loaded implementation extension and the matching user package Planner. It does not import, replace or convert existing plans. Keep the checkout at its registered path and review code updates before starting a new session.
 
+## Inspecting existing workflows
+
+[M10](m10-verification.md) requires no installation or state migration beyond using the reviewed opt-in extension. Use the same checkout, agent directory and project root. It reads existing task journals, milestone chains and tips in place. Only a verified M5 pause can continue. Do not regenerate a tip or move a record to make status report success. No command revives a previous process or clears an uncertain claim.
+
 ## Private runtime upgrade
 
 Only the reviewed Pi 1.11.0 → 1.12.0 private runtime transition with pi-subagents 0.91.0 is supported. `upgrade --check` requires the previous profile's valid verification and the same registered checkout path. A stage is a new executable tree, **not** a new agent directory. No credentials, sessions, tier ownership or package manager state are copied into it. Follow the [release and recovery guide](releases.md); migration of the runtime verification fingerprint and rollback both require a separate operator decision. Never restore stale settings over later edits.

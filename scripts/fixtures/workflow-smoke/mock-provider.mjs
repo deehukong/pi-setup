@@ -182,6 +182,7 @@ export async function startMockProvider({managed = false, milestone = false, bef
       return lateWorker.resolve;
     },
     get parentRequests() { return parentRequests; },
+    get requestCount() { return requests.length + parentRequests + errors.length; },
     async close() {
       const closed = once(server, 'close');
       server.close();

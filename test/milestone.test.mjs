@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {chmodSync,existsSync,linkSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,realpathSync,rmSync,symlinkSync,writeFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
+import {devNull,tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {ChildNotDispatchedError,implement} from '../workflows/implementation.mjs';
 import {digest,revision} from '../workflows/gates.mjs';
-import {milestone} from '../workflows/milestone.mjs';
+import {milestone,resumeMilestone} from '../workflows/milestone.mjs';
+import {workflowStatus} from '../workflows/status.mjs';
 
 const green = `require('node:test')('real fixed check',()=>{});\n`;
 const red = `require('node:test')('ordinary failure',()=>{throw Error('synthetic')});\n`;
@@ -43,7 +44,8 @@ function fixture(t,plan=planFixture(),ignore='/milestones/example.report.json\n/
   const journal = join(root,`milestone-${digest('example')}`);
   const calls = [], approvals = [];
   let running = 0;
-  const run = (taskId='one',step=()=>{},options={}) => milestone({cwd,agentDir,id:'example',taskId,
+  const run = (taskId='one',step=()=>{},options={},resume=false) => (resume ? resumeMilestone : milestone)({cwd,agentDir,id:'example',
+    ...(resume ? {} : {taskId}),
     confirm:facts=>{ approvals.push(facts); return true; },
     launch:async spec=>{
       assert.equal(++running,1,'child launches are serial');
@@ -60,6 +62,8 @@ function fixture(t,plan=planFixture(),ignore='/milestones/example.report.json\n/
       } finally { running--; }
     },...options});
   return {cwd,agentDir,write,read,run,git,manifest,report,root,journal,calls,approvals,plan,
+    resume:(step,options)=>run('two',step,options,true),
+    status:()=>workflowStatus({cwd,agentDir,kind:'milestone',id:'example'}),
     active:()=>existsSync(join(root,'active')),
     records:()=>readdirSync(journal).sort().map(file=>JSON.parse(readFileSync(join(journal,file),'utf8')).event),
     one:()=>run('one',spec=>{if (spec.agent==='worker') write('first.txt','approved first\n');})};
@@ -117,9 +121,10 @@ test('milestone resumes at a verified boundary and publishes the cumulative acce
   const raw = f.read(f.report);
   const evidence = (task,revision) => ({criterionDigest:digest(task.criterion),dependsOn:task.dependsOn,files:task.files,
     tests:counts,finalTests:counts,verdict:'approve',revision,corrections:0});
-  assert.deepEqual(JSON.parse(raw),{version:1,id:'example',tasks:{one:evidence(f.plan.tasks[0],first.revision),
+  const expected = {version:1,id:'example',tasks:{one:evidence(f.plan.tasks[0],first.revision),
     two:evidence(f.plan.tasks[1],final.revision)},integrated:{verdict:'approve',revision:final.revision,tests:counts,finalTests:counts},
-    corrections:0,remainingCorrections:2});
+    corrections:0,remainingCorrections:2};
+  assert.equal(raw,JSON.stringify(expected,null,2)+'\n');
   assert.deepEqual(f.records().at(-1),{kind:'published',revision:final.revision,reportDigest:digest(raw)});
   for (const text of [raw,...f.records().map(x=>JSON.stringify(x))]) assert.doesNotMatch(text,/private synthetic|second synthetic edit|approved first|\/private\/|\/tmp\//);
   assert.deepEqual(f.git('rev-parse','HEAD'),head);
@@ -128,6 +133,256 @@ test('milestone resumes at a verified boundary and publishes the cumulative acce
   await assert.rejects(f.run('two'));
   assert.equal(f.read(f.report),raw);
   only(f,'one:worker-1','one:reviewer-1','two:worker-1','two:reviewer-1');
+});
+
+test('resumeMilestone cannot start a plan even from inherited taskId; decline and abort leave a pause intact',async t=>{
+  const f = fixture(t);
+  const no = ()=>assert.fail('unexpected consent or launch');
+  const options = {cwd:f.cwd,agentDir:f.agentDir,id:'example',confirm:no,launch:no};
+  await assert.rejects(resumeMilestone(options),/not at a resumable task boundary/);
+  await assert.rejects(resumeMilestone(Object.assign(Object.create({taskId:'one'}),options)),/not at a resumable task boundary/);
+  await assert.rejects(resumeMilestone({...options,taskId:'one'}),/Invalid milestone options/);
+  await assert.rejects(resumeMilestone({...options,id:'missing'}),/manifest/);
+  only(f);
+  assert.equal(existsSync(f.root),false);
+  const first = await f.one();
+  const history = f.records();
+  const tip = readFileSync(`${f.journal}.tip`);
+  await assert.rejects(resumeMilestone({...options,confirm:facts=>{
+    assert.equal(facts.taskId,'two');
+    assert.equal(facts.revision,first.revision);
+    assert.equal(f.active(),false);
+    return false;
+  }}),/approval required/);
+  const controller = new AbortController();
+  await assert.rejects(resumeMilestone({...options,signal:controller.signal,confirm:()=>{
+    controller.abort();
+    return true;
+  }}),/interrupted before admission/);
+  await assert.rejects(resumeMilestone({...options,signal:controller.signal}),/interrupted before admission/);
+  assert.deepEqual(f.records(),history);
+  assert.deepEqual(readFileSync(`${f.journal}.tip`),tip);
+  absent(f,f.report);
+  assert.equal(f.active(),false);
+  only(f,'one:worker-1','one:reviewer-1');
+});
+
+test('resumeMilestone revalidates the paused identity and still requires the exclusive claim after consent',async t=>{
+  const f = fixture(t);
+  const no = ()=>assert.fail('unexpected consent or launch');
+  await f.one();
+  const active = join(f.root,'active');
+  const tip = `${f.journal}.tip`;
+  const witness = readFileSync(tip);
+  const ref = f.git('symbolic-ref','HEAD').toString().trim();
+  f.git('branch','same-commit');
+  const consent = change=>({confirm:facts=>{assert.equal(facts.taskId,'two');change();return true;}});
+  f.write('first.txt','unapproved user edit');
+  await assert.rejects(f.resume(no,{confirm:no}),/Milestone revision changed/);
+  assert.equal(f.read('first.txt'),'unapproved user edit');
+  f.write('first.txt','approved first\n');
+  await assert.rejects(f.resume(no,consent(()=>f.git('symbolic-ref','HEAD','refs/heads/same-commit'))),/HEAD or index changed/);
+  f.git('symbolic-ref','HEAD',ref);
+  await assert.rejects(f.resume(no,consent(()=>f.git('update-index','--assume-unchanged','first.txt'))),/HEAD or index changed/);
+  f.git('update-index','--no-assume-unchanged','first.txt');
+  await assert.rejects(f.resume(no,consent(()=>writeFileSync(tip,'f'.repeat(64)))),/checkpoint unavailable/);
+  writeFileSync(tip,witness);
+  await assert.rejects(f.resume(no,consent(()=>symlinkSync('missing-active-target',active))),/claim unavailable/);
+  await assert.rejects(f.resume(no,{confirm:no}),/already claimed/);
+  assert.equal(f.status(),'Project claimed; workflow status withheld.');
+  assert.equal(readdirSync(f.root).includes('active'),true);
+  rmSync(active);
+  await assert.rejects(f.resume(no,consent(()=>f.git('config','remote.fixture.promisor','true'))),/claim unavailable/);
+  await assert.rejects(f.resume(no,{confirm:no}),/workspace evidence is unsafe/);
+  f.git('config','--unset','remote.fixture.promisor');
+  assert.deepEqual(f.records().map(row=>row.kind),['start','intent','settled']);
+  assert.equal(f.active(),false);
+  only(f,'one:worker-1','one:reviewer-1');
+});
+
+test('workflowStatus and resumeMilestone refuse Git promisor indicators and config overrides without writes',async t=>{
+  const f = fixture(t);
+  await f.one();
+  assert.match(f.status(),/paused/);
+  const snapshot = dir => readdirSync(dir,{recursive:true,withFileTypes:true}).map(entry=>{
+    const path = join(entry.parentPath,entry.name);
+    return [path,entry.isFile() ? readFileSync(path) : null];
+  }).sort(([a],[b])=>a.localeCompare(b));
+  const filter = ['ReMoTe.Fixture.Mixed.PartialCloneFilter','blob:none','remote.Fixture.Mixed.partialclonefilter'];
+  for (const [key,value,canonical,configOverride] of [
+    ['ExTensions.PartialClone','Fixture.Mixed','extensions.partialclone'],
+    ['ReMoTe.Fixture.Mixed.Promisor','true','remote.Fixture.Mixed.promisor'],
+    filter,[...filter,devNull],[...filter,'']
+  ]) await t.test(configOverride===undefined ? canonical : `${canonical} with GIT_CONFIG=${JSON.stringify(configOverride)}`,async()=>{
+    const originalConfig = process.env.GIT_CONFIG;
+    f.git('config',key,value);
+    try {
+      assert.equal(f.git('config','--local','--name-only','--get-regexp',
+        '^(extensions\\.partialclone|remote\\..*\\.(promisor|partialclonefilter))$').toString().trim(),canonical);
+      const before = [snapshot(f.cwd),snapshot(f.agentDir)];
+      if (configOverride!==undefined) process.env.GIT_CONFIG = configOverride;
+      let confirmations = 0;
+      const status = f.status();
+      const result = await f.resume(()=>assert.fail('resume dispatched in a promisor repository'),{
+        confirm:()=>{confirmations++;return false;}
+      }).catch(error=>error);
+      assert.deepEqual([status,confirmations],['Workflow status unavailable.',0]);
+      assert.match(result.message,/workspace evidence is unsafe/);
+      assert.deepEqual([snapshot(f.cwd),snapshot(f.agentDir)],before);
+      assert.equal(f.active(),false);
+      only(f,'one:worker-1','one:reviewer-1');
+    } finally {
+      if (originalConfig===undefined) delete process.env.GIT_CONFIG;
+      else process.env.GIT_CONFIG = originalConfig;
+      f.git('config','--unset',key);
+    }
+  });
+});
+
+test('resumeMilestone executes only one verified next task and cannot resume a published milestone',async t=>{
+  const f = fixture(t);
+  await f.one();
+  const final = await f.resume(({agent,task})=>{
+    if (agent==='worker') {
+      assert.doesNotMatch(task,/private synthetic criterion one/);
+      f.write('second.txt','verified second output\n');
+    } else assert.match(task,/private synthetic criterion one.+private synthetic criterion two/);
+  });
+  assert.deepEqual(final,{phase:'approved',revision:revision(f.cwd).revision,corrections:0,taskId:'two',report:f.report});
+  const report = f.read(f.report);
+  assert.equal(f.records().at(-1).reportDigest,digest(report));
+  assert.equal(f.status(),'Milestone approved.');
+  const no = ()=>assert.fail('published milestone must not confirm or launch');
+  await assert.rejects(f.resume(no,{confirm:no}),/not at a resumable task boundary|report/);
+  assert.equal(f.read(f.report),report);
+  only(f,'one:worker-1','one:reviewer-1','two:worker-1','two:reviewer-1');
+});
+
+test('resumeMilestone interruption during tests keeps the claim and forbids another dispatch',{timeout:10000},async t=>{
+  const plan = planFixture();
+  plan.tasks[1].files=['unit.test.cjs'];
+  const f = fixture(t,plan);
+  await f.one();
+  const controller = new AbortController();
+  const marker = join(f.cwd,'../test-started');
+  const timer = setInterval(()=>{ if (existsSync(marker)) controller.abort(); },20);
+  t.after(()=>clearInterval(timer));
+  const result = await f.resume(({agent})=>{
+    assert.equal(agent,'worker');
+    f.write('unit.test.cjs',`require('fs').writeFileSync('../test-started','1'); setTimeout(()=>{},5000);`);
+  },{signal:controller.signal});
+  assert.deepEqual({phase:result.phase,reason:result.reason,taskId:result.taskId},{phase:'blocked',reason:'interrupted',taskId:'two'});
+  assert.equal(existsSync(marker),true);
+  assert.equal(f.active(),true);
+  assert.equal(f.records().at(-1).kind,'intent');
+  assert.equal(f.status(),'Project claimed; workflow status withheld.');
+  await assert.rejects(f.resume(()=>assert.fail('uncertain resume dispatched'),{
+    confirm:()=>assert.fail('uncertain resume requested consent')}),/already claimed/);
+  only(f,'one:worker-1','one:reviewer-1','two:worker-1');
+  absent(f,f.report);
+});
+
+test('workflowStatus recognizes only current milestone evidence without running tests or writing evidence',async t=>{
+  const f = fixture(t);
+  const marker = '../status-ran-tests';
+  f.write('unit.test.cjs',green+`require('fs').writeFileSync('${marker}','ran');\n`);
+  f.git('add','unit.test.cjs');
+  f.git('commit','-qm','read-only probe');
+  const index = () => readFileSync(join(f.cwd,'.git/index'));
+  const originalIndex = index();
+  assert.equal(f.status(),'Milestone not started.');
+  assert.deepEqual(index(),originalIndex);
+  assert.equal(existsSync(f.root),false);
+  absent(f,marker);
+  f.write('first.txt','unapproved first change');
+  assert.match(f.status(),/unavailable/);
+  f.write('first.txt','starting fixture text\n');
+  f.write(f.report,'report alone is not evidence');
+  assert.match(f.status(),/unavailable/);
+  rmSync(join(f.cwd,f.report));
+  await f.one();
+  rmSync(join(f.cwd,marker));
+  const rawState = () => [readFileSync(`${f.journal}.tip`),...readdirSync(f.journal).sort().map(name=>readFileSync(join(f.journal,name)))];
+  const paused = rawState();
+  assert.equal(f.status(),'Milestone paused (1/2 complete; 2 corrections remaining); resumable with fresh approval.');
+  const ref = f.git('symbolic-ref','HEAD').toString().trim();
+  f.git('branch','private-same-commit-branch');
+  f.git('symbolic-ref','HEAD','refs/heads/private-same-commit-branch');
+  assert.equal(f.status(),'Workflow status unavailable.');
+  f.git('symbolic-ref','HEAD',ref);
+  f.git('update-index','--assume-unchanged','first.txt');
+  const flaggedIndex = index();
+  assert.equal(f.status(),'Workflow status unavailable.');
+  assert.deepEqual(index(),flaggedIndex);
+  f.git('update-index','--no-assume-unchanged','first.txt');
+  f.write(f.manifest,f.read(f.manifest)+'\n');
+  assert.equal(f.status(),'Workflow status unavailable.');
+  f.write(f.manifest,JSON.stringify(f.plan));
+  f.git('config','remote.fixture.promisor','true');
+  assert.equal(f.status(),'Workflow status unavailable.');
+  f.git('config','--unset','remote.fixture.promisor');
+  assert.deepEqual(rawState(),paused);
+  absent(f,marker);
+  absent(f,f.report);
+  only(f,'one:worker-1','one:reviewer-1');
+  const final = await f.resume(spec=>{if (spec.agent==='worker') f.write('second.txt','approved second\n');});
+  assert.equal(final.phase,'approved');
+  rmSync(join(f.cwd,marker));
+  const report = f.read(f.report);
+  const publishedState = rawState();
+  assert.equal(f.status(),'Milestone approved.');
+  assert.deepEqual(rawState(),publishedState);
+  assert.equal(f.read(f.report),report);
+  absent(f,marker);
+  assert.equal(f.active(),false);
+  f.write('second.txt','later unapproved edit');
+  assert.equal(f.status(),'Workflow status unavailable.');
+  assert.equal(f.read('second.txt'),'later unapproved edit');
+});
+
+test('workflowStatus rejects incomplete chains and reports without both exact replayed bytes and published digest',async t=>{
+  const f = fixture(t);
+  await f.one();
+  const settledPath = join(f.journal,'002.json');
+  const settledText = readFileSync(settledPath);
+  const pausedTip = readFileSync(`${f.journal}.tip`);
+  rmSync(settledPath);
+  writeFileSync(`${f.journal}.tip`,digest(readFileSync(join(f.journal,'001.json'))));
+  assert.match(f.status(),/blocked|unavailable/);
+  await assert.rejects(f.resume(()=>assert.fail('incomplete checkpoint dispatched'),{
+    confirm:()=>assert.fail('incomplete checkpoint requested consent')}),/not at a resumable task boundary/);
+  writeFileSync(settledPath,settledText);
+  writeFileSync(`${f.journal}.tip`,pausedTip);
+  const pausedEvents = f.records();
+  const tampered = structuredClone(pausedEvents);
+  tampered[2].children[1] = tampered[2].children[0];
+  rewriteReceiptChain(f,tampered);
+  assert.equal(f.status(),'Workflow status unavailable.');
+  await assert.rejects(f.resume(()=>assert.fail('tampered checkpoint dispatched'),{
+    confirm:()=>assert.fail('tampered checkpoint requested consent')}),/checkpoint unavailable/);
+  rewriteReceiptChain(f,pausedEvents);
+  assert.equal((await f.resume(spec=>{if (spec.agent==='worker') f.write('second.txt','final');})).phase,'approved');
+  const events = f.records();
+  const raw = f.read(f.report);
+  const changed = raw.replace('"remainingCorrections": 2','"remainingCorrections": 1');
+  f.write(f.report,changed);
+  assert.equal(f.status(),'Workflow status unavailable.');
+  events.at(-1).reportDigest = digest(changed);
+  rewriteReceiptChain(f,events);
+  assert.equal(f.status(),'Workflow status unavailable.');
+  f.write(f.report,raw);
+  assert.equal(f.status(),'Workflow status unavailable.');
+  events.at(-1).reportDigest = digest(raw);
+  rewriteReceiptChain(f,events);
+  assert.equal(f.status(),'Milestone approved.');
+  const reportPath = join(f.cwd,f.report);
+  const reportAlias = join(f.cwd,'../private-report');
+  linkSync(reportPath,reportAlias);
+  assert.equal(f.status(),'Workflow status unavailable.');
+  rmSync(reportPath);
+  symlinkSync(reportAlias,reportPath);
+  assert.equal(f.status(),'Workflow status unavailable.');
+  assert.equal(readFileSync(reportAlias,'utf8'),raw);
 });
 
 test('milestone rejects invalid plan scope before consent or journal creation',async t=>{
@@ -273,7 +528,8 @@ for (const exhaust of [false,true]) test(`milestone carries test and review corr
   assert.equal(first.phase,'paused');
   assert.equal(first.corrections,1);
   assert.deepEqual(f.records().filter(x=>x.kind==='intent').map(x=>x.corrections),[0,1]);
-  const final = await f.run('two',({agent,key,task},_child,value)=>{
+  assert.match(f.status(),/paused \(1\/2 complete; 1 correction remaining\); resumable/);
+  const final = await f.resume(({agent,key,task},_child,value)=>{
     if (agent==='worker') {
       const intents = f.records().filter(x=>x.kind==='intent');
       assert.equal(intents.at(-1).corrections,key==='worker-1' ? 1 : 2);
@@ -284,6 +540,8 @@ for (const exhaust of [false,true]) test(`milestone carries test and review corr
     }
   });
   assert.equal(f.approvals.at(-1).corrections,1);
+  assert.equal(f.approvals.at(-1).taskId,'two');
+  assert.equal(final.taskId,'two');
   assert.equal(final.corrections,2);
   assert.deepEqual(f.records().filter(x=>x.kind==='intent').map(x=>x.corrections),[0,1,1,2]);
   assert.doesNotMatch(JSON.stringify(f.records()),/private synthetic finding|ordinary failure/);
@@ -291,7 +549,8 @@ for (const exhaust of [false,true]) test(`milestone carries test and review corr
   only(f,'one:worker-1','one:worker-2','one:reviewer-2','two:worker-1','two:reviewer-1','two:worker-2','two:reviewer-2');
   if (exhaust) {
     assert.equal(final.reason,'corrections_exhausted');
-    await assert.rejects(f.run('two'),/not at a resumable task boundary/);
+    assert.match(f.status(),/blocked/);
+    await assert.rejects(f.resume(undefined,{confirm:()=>assert.fail('blocked milestone asked for consent')}),/not at a resumable task boundary/);
     absent(f,f.report);
   } else {
     assert.equal(final.phase,'approved');
@@ -299,6 +558,7 @@ for (const exhaust of [false,true]) test(`milestone carries test and review corr
     assert.equal(tasks.one.corrections,1);
     assert.equal(tasks.two.corrections,1);
     assert.equal(remainingCorrections,0);
+    assert.equal(f.status(),'Milestone approved.');
   }
 });
 

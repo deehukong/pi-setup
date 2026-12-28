@@ -99,11 +99,14 @@ Open the [knowledge and skills index](knowledge/README.md) when needed. It links
 | --- | --- |
 | Propose a plan | Ask Pi to delegate to the read-only Planner. Review the proposal yourself; it is not an executable milestone. |
 | Follow project-specific instructions and tests | `/implement` or `/milestone` in ordinary Pi. These are prompts. |
+| Check the available managed commands | `/pi-help` in the opt-in session below. |
+| Inspect a claim, standalone task or milestone locally | `/pi-status`, `/pi-status task <task-id>` or `/pi-status milestone <milestone-id>`. |
 | Draft one executable milestone for review | `/pi-plan <goal>` in the opt-in session below. Saving is optional and separate from running it. |
 | Enforce tests and independent review for one task | `/pi-implement <task-id> <requirements>` in the opt-in session below. |
 | Execute the next approved task in an ordered plan | `/pi-milestone <milestone-id> <next-task-id>` in the same kind of session. Resume only at a verified pause. |
+| Continue one task at a verified pause | `/pi-resume <milestone-id>`. Check the proposed next task before confirming. |
 
-Only the three `/pi-` commands above are managed. `/pi-status`, `/pi-audit` and the other [roadmap entries](MILESTONES.md#workflow-roadmap--not-implemented) are not available. Only the two execution commands run a Worker and tests. None calls another or authorizes publication.
+All six `/pi-` commands above come from one opt-in extension. Only `/pi-implement`, `/pi-milestone` and `/pi-resume` can start a Worker and tests. None authorizes publication. `/pi-verify`, `/pi-audit` and the other [roadmap entries](MILESTONES.md#workflow-roadmap--not-implemented) are not available.
 
 ## Managed planning (M9)
 
@@ -175,6 +178,30 @@ Make `/milestones/import.report.json` a Git ignore rule before starting. The rep
 3. On **approved**, inspect `milestones/import.report.json`. It maps tasks to paths, dependencies, checks, verdicts and revisions. The last fresh review and checks cover all tasks together. The report alone is not proof of completion. Later integration or edits require new verification.
 
 **Blocked or interrupted?** Preserve the working tree and private records. Never replay an uncertain writer, delete a claim or change IDs to reset the budget. Only a verified task boundary is resumable. See [M5 input limits, recovery and verification](docs/m5-verification.md).
+
+## Status, resume and help (M10)
+
+Use the [same dedicated session setup](#managed-implementation-m4), checkout and agent directory as the original run. Start a fresh session if the previous one closed. `/pi-help` lists the commands. `/pi-status` checks local evidence without a model call, test run, workflow dispatch or change to managed state. It does not query a live process or list private IDs. Ask for one record by its exact ID:
+
+```text
+/pi-status
+/pi-status task empty-input-1
+/pi-status milestone import
+```
+
+- **Claimed:** there may be active or interrupted work. Preserve evidence and stop; do not clear the claim. **Unclaimed** is not proof of completion or safety.
+- **Standalone task:** a recorded approval describes a past run, not the current checkout. An implementation ID is single-use and cannot be resumed.
+- **Milestone:** a valid pause shows completed tasks and the remaining shared correction budget. An approved milestone must still match the workspace, private history and exact report. Missing or inconsistent evidence cannot authorize work.
+
+Use a full local Git checkout. Milestone status and resume refuse partial-clone or promisor settings and a `GIT_CONFIG` override because the local check must see the same configuration as Git's object reader. Managed Git observations request no lazy fetching. Do not change a partial clone’s configuration to bypass the check.
+
+For the [example above](#managed-milestones-m5), after `parse` pauses you can request the next task without typing its ID:
+
+```text
+/pi-resume import
+```
+
+This is an **execution request**, not a status check. Leave earlier edits unstaged and uncommitted. The host verifies the pause again, derives `cli` from the committed plan and asks you to confirm the task, scope, checks, charges and remaining budget. Decline to stop. Approval permits only that task under the same M5 rules. It cannot start the first task, revive an interrupted child, bypass a claim or reset corrections. See [M10 status, recovery and verification](docs/m10-verification.md).
 
 ## Change a tier
 

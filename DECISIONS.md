@@ -33,6 +33,7 @@ Approved for the Pi Setup roadmap. Approval of the design is distinct from permi
 | D22 | Reject ambiguous evidence before authorizing more work. | A changed Git reference or index flag, intent-to-add entry, malformed test diagnostic or duplicate JSON member cannot establish a trustworthy transition. Interrupted checks retain the project claim; only ordinary validated failures qualify for correction. |
 | D23 | Separate planning, inspection and execution. | A plan, native run status, saved report or prior consent is not permission to edit, resume, spend or publish. Each new entry point needs explicit admission and verification. |
 | D24 | Draft one M5 milestone at a time. | Share the v1 grammar. Clarify scope instead of dropping requirements or introducing cross-plan execution. A fresh Reviewer approves the exact proposal, not its implementation. Saving requires a separate human choice and can only create a new manifest. |
+| D25 | Inspect evidence without turning it into a permission token. | Status is a local, redacted observation. A standalone approval is historical. Resume must independently derive the next task from a verified M5 pause, obtain fresh consent and use the same serial execution path. Do not create another journal or revive prior processes. |
 
 ## Risks to validate before expanding scope
 

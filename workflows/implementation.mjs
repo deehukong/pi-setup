@@ -1,7 +1,8 @@
 // Host-side transitions for one approved implementation. Pi owns child runs,
 // typed output, permission policy, terminal receipts and cancellation.
+import {spawnSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
-import {lstatSync, mkdirSync, renameSync, unlinkSync, writeFileSync} from 'node:fs';
+import {closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, renameSync, unlinkSync, writeFileSync} from 'node:fs';
 import {dirname, join, sep} from 'node:path';
 import {readLocal, safeDirectory} from '../lib/transactions.mjs';
 import {CheckInterruptedError, check, digest, maxReviewBytes, revision, sameGitIdentity} from './gates.mjs';
@@ -38,6 +39,52 @@ export function implementationProjectRoot(cwd,agentDir) {
   requireFact(!root.startsWith(cwd+sep) && !cwd.startsWith(root+sep) && root!==cwd &&
     !contains(cwd,root) && !contains(root,cwd),'Keep state outside the project');
   return root;
+}
+
+export const implementationProjectClaimed = root => Boolean(lstatSync(join(root,'active'),{throwIfNoEntry:false}));
+
+export function requireWorkflowGitRoot(cwd,{localObjects=false}={}) {
+  // GIT_CONFIG redirects `git config` without redirecting object reads.
+  requireFact(!localObjects || !Object.hasOwn(process.env,'GIT_CONFIG'),'Unsafe Git object access');
+  const git = (...args) => spawnSync('git',['--no-optional-locks','--no-replace-objects','-c','core.fsmonitor=false',...args],
+    {cwd,env:{...process.env,GIT_NO_LAZY_FETCH:'1'},timeout:15000,killSignal:'SIGKILL',maxBuffer:8192,stdio:['ignore','pipe','pipe']});
+  requireFact(realpathSync.native(cwd)===cwd && !Object.keys(process.env).some(key=>
+    /^GIT_(DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY)$/.test(key)),'Unsafe Git project root');
+  const project = git('rev-parse','--show-toplevel');
+  requireFact(!project.error && project.status===0 && project.stdout.equals(Buffer.from(cwd+'\n')),'Unsafe Git project root');
+  if (localObjects) {
+    // A promisor repository can fetch and write missing objects during an
+    // otherwise read-only Git query. Do not inspect such workspaces.
+    const partial = git('config','--name-only','--get-regexp','^(extensions\\.partialclone|remote\\..*\\.(promisor|partialclonefilter))$');
+    requireFact(!partial.error && partial.status===1,'Unsafe Git object access');
+  }
+}
+
+// Read a bounded, stable snapshot of an ordinary evidence file, without
+// following links or blocking on a file replaced with a pipe.
+export function readWorkflowEvidence(path,limit) {
+  const parent = dirname(path);
+  requireFact(safeDirectory(parent)===parent,'Unsafe workflow evidence location');
+  const stat = () => lstatSync(path,{bigint:true,throwIfNoEntry:false});
+  const before = stat();
+  if (!before) return;
+  const safe = info => info?.isFile() && info.nlink===1n && info.size<=limit;
+  const same = info => safe(info) && ['dev','ino','size','mtimeNs','ctimeNs'].every(key=>info[key]===before[key]);
+  requireFact(safe(before),'Unsafe workflow evidence file');
+  const fd = openSync(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
+  try {
+    requireFact(same(fstatSync(fd,{bigint:true})),'Workflow evidence changed');
+    const bytes = Buffer.alloc(Number(before.size)+1);
+    let end = 0;
+    while (end<bytes.length) {
+      const count = readSync(fd,bytes,end,bytes.length-end,end);
+      if (!count) break;
+      end += count;
+    }
+    requireFact(end===bytes.length-1 && same(fstatSync(fd,{bigint:true})) && safeDirectory(parent)===parent && same(stat()),
+      'Workflow evidence changed');
+    return new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes.subarray(0,end));
+  } finally { closeSync(fd); }
 }
 
 // Standalone implementations and milestones must exclude the same writers.
