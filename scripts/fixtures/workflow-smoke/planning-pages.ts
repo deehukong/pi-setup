@@ -7,7 +7,7 @@ import implementation from '../../../extensions/implementation.ts';
 
 export default function planningPages(pi:ExtensionAPI) {
   implementation({...pi,registerCommand(name,command) {
-    if (!['pi-plan','pi-resume','pi-verify','pi-review'].includes(name)) return pi.registerCommand(name,command);
+    if (!['pi-plan','pi-resume','pi-verify','pi-review','pi-audit','pi-revise'].includes(name)) return pi.registerCommand(name,command);
     pi.registerCommand(name,{...command,async handler(args,ctx) {
       let preview:string | undefined;
       const ui = {...ctx.ui,

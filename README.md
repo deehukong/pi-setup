@@ -104,11 +104,13 @@ Open the [knowledge and skills index](knowledge/README.md) when needed. It links
 | Draft one executable milestone for review | `/pi-plan <goal>` in the opt-in session below. Saving is optional and separate from running it. |
 | Run the fixed Node tests without a model | `/pi-verify` on the current checkout. |
 | Check and independently review existing uncommitted changes | `/pi-review [focus]` without an implementation Worker. |
+| Look for project-wide gaps in a clean checkout | `/pi-audit [focus]` for a read-only assessment. |
+| Address selected findings from that assessment | `/pi-revise <audit-id> <numbers>` in the same session, with separate approval. |
 | Enforce tests and independent review for one task | `/pi-implement <task-id> <requirements>` in the opt-in session below. |
 | Execute the next approved task in an ordered plan | `/pi-milestone <milestone-id> <next-task-id>` in the same kind of session. Resume only at a verified pause. |
 | Continue one task at a verified pause | `/pi-resume <milestone-id>`. Check the proposed next task before confirming. |
 
-All eight `/pi-` commands above come from one opt-in extension. Only `/pi-implement`, `/pi-milestone` and `/pi-resume` can start an implementation Worker. `/pi-verify` and `/pi-review` also run tests, but never attempt fixes. None authorizes publication. `/pi-audit`, `/pi-revise` and the other [roadmap entries](MILESTONES.md#workflow-roadmap--not-implemented) are not available.
+All ten `/pi-` commands above come from one opt-in extension. Only `/pi-implement`, `/pi-milestone`, `/pi-resume` and `/pi-revise` can start an implementation Worker. `/pi-verify` and `/pi-review` also run tests, but never attempt fixes. None authorizes publication. The [remaining roadmap entries](MILESTONES.md#workflow-roadmap--not-implemented) are not available.
 
 ## Managed planning (M9)
 
@@ -227,6 +229,28 @@ Review includes staged and unstaged text and nonignored new files. Unsupported e
 
 Neither command launches a Worker, retries, stages, commits, records a milestone result or grants permission to implement or publish. An interrupted check or uncertain Reviewer can leave a claim. Preserve the checkout and claim; see [M11 limits, results and recovery](docs/m11-verification.md).
 
+## Project audit and selected revisions (M12)
+
+Start a [dedicated opt-in session](#standalone-checks-and-review-m11) at the root of a trusted, **clean** Git checkout. If you have pending changes, use `/pi-review` instead. For example:
+
+```text
+/pi-audit Look for gaps in import validation and error handling
+```
+
+1. **Approve inspection only.** A fresh read-only Reviewer looks for project-wide gaps. The host checks citations against tracked source lines. A second fresh Reviewer must independently approve any proposed findings. The audit runs no tests and makes no project edits. Reviewers can miss issues or be wrong; an empty report is not a clean bill of health.
+2. Read the numbered findings, their proposed fixes and exact file lists. Assumptions are separate and cannot be selected. Stop here if you only wanted an assessment. The latest report is usable only in this running session. Starting another audit replaces it.
+3. To request changes, use the actual ID and one or more increasing finding numbers separated by commas, with no spaces. For example, if the audit returned ID `0123456789abcdef` and you want findings 1 and 3:
+
+```text
+/pi-revise 0123456789abcdef 1,3
+```
+
+4. **Confirm the selected work separately.** Check the revision, proposed fixes and combined file scope. Decline if anything is wrong. Approval allows a Worker to edit and runs the [fixed Node tests and independent review](#managed-implementation-m4). The host checks for edits outside scope; it cannot prevent or undo writes. Tests and the Worker run with your privileges.
+
+Choose the whole batch carefully. Only **one admitted revision batch per HEAD commit** is allowed in the same checkout and agent directory, including after a restart or another audit. It gets one initial attempt and at most two corrections total. Changing the selection cannot reset that allowance. Nothing stages or commits the result. Preserve changes and any remaining claim if blocked.
+
+Both commands can incur model charges. Keep secrets out of your focus, project files and findings. The report is held in memory, but Pi, pi-subagents and providers can retain private context and evidence. See [M12 limits and recovery](docs/m12-verification.md).
+
 ## Change a tier
 
 | Tier | Model | Window | Thinking → roles |
@@ -274,4 +298,4 @@ node apply-tiers.mjs --agent-dir "$HOME/.pi/agent" --apply
 
 ## Tests
 
-Run `npm test` for isolated synthetic cases. See [M3 verification](docs/m3-verification.md) for resource precedence tests, [M5 verification](docs/m5-verification.md) for the separate offline smokes, [M6 verification](docs/m6-verification.md) for initialization and sync isolation, [M7 evidence](docs/m7-verification.md) for the cross-platform matrix and upgrade smoke, and [M11 verification](docs/m11-verification.md) for standalone checks and independent review.
+Run `npm test` for isolated synthetic cases. See [M3 verification](docs/m3-verification.md) for resource precedence tests, [M5 verification](docs/m5-verification.md) for the separate offline smokes, [M6 verification](docs/m6-verification.md) for initialization and sync isolation, [M7 evidence](docs/m7-verification.md) for the cross-platform matrix and upgrade smoke, [M11 verification](docs/m11-verification.md) for standalone checks and independent review, and [M12 verification](docs/m12-verification.md) for project audits and scoped revisions.

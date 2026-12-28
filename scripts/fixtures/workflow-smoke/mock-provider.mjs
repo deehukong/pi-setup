@@ -15,8 +15,8 @@ const gateReport = 'Synthetic gate review report\n\n```acceptance-report\n' + JS
 
 // OpenAI-compatible SSE, but only on loopback. Record only tool names and
 // fixture observations, not request bodies, prompts, or headers.
-export async function startMockProvider({managed = false, milestone = false, beforeReview = () => {}, planReply, standaloneReply} = {}) {
-  const typedReply = standaloneReply ?? planReply;
+export async function startMockProvider({managed = false, milestone = false, beforeReview = () => {}, planReply, scenarioReply} = {}) {
+  const typedReply = scenarioReply ?? planReply;
   const requests = [];
   let reviews = 0;
   let parentRequests = 0;
@@ -60,7 +60,7 @@ export async function startMockProvider({managed = false, milestone = false, bef
         const task = JSON.stringify(users[0]?.content);
         const revision = managed ? /Review revision ([a-f0-9]{64})\./.exec(task)?.[1] : undefined;
         const second = milestone && task.includes('FIXTURE:managed-second');
-        const marker = standaloneReply ? 'standalone-review' : planReply ? (revision ? 'plan-review' : 'plan-draft') : managed ? (task.includes('FIXTURE:managed') &&
+        const marker = scenarioReply ? 'scenario-child' : planReply ? (revision ? 'plan-review' : 'plan-draft') : managed ? (task.includes('FIXTURE:managed') &&
           (revision ? 'reviewer' : task.includes('Implement the requested change') ?
             (task.includes('FIXTURE:managed-lost')?'late-worker':task.includes('FIXTURE:managed-preflight')?'settings-worker':'worker') : undefined)) :
           task.match(/FIXTURE:(worker|reviewer|gate-ok|gate-malformed|gate-invalid)\b/)?.[1];

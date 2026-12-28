@@ -8,6 +8,7 @@ import {CONFIG_DIR_NAME, VERSION, getAgentDir, type ExtensionAPI, type Extension
 import {isKeyRepeat, truncateToWidth, visibleWidth} from '@earendil-works/pi-tui';
 import {usesCheckout} from '../lib/packages.mjs';
 import {readLocal, targetDirectory} from '../lib/transactions.mjs';
+import {audit, auditSpec, revise} from '../workflows/audit.mjs';
 import {digest} from '../workflows/gates.mjs';
 import {ChildNotDispatchedError, childSpec, implement} from '../workflows/implementation.mjs';
 import {milestone, resumeMilestone} from '../workflows/milestone.mjs';
@@ -43,7 +44,9 @@ const managedHelp = [
   '/pi-resume <milestone-id> — Confirm the next task at a verified pause. Keep prior changes unstaged and uncommitted; use the same checkout, agent directory and remaining correction budget.',
   '/pi-verify — Confirm one fixed Node check. No model calls.',
   '/pi-review [focus] — Confirm checks and one independent read-only review of existing changes. No fixes, retries or implementation approval.',
-  'Help and status make no model calls. Planning, review and implementation can incur model charges and disclose project context; do not include secrets. Tests run project code with your privileges. Only implementation and milestone execution authorize a Worker to edit. No automatic staging, commits, or publication.',
+  '/pi-audit [focus] — Confirm a read-only audit of a clean checkout. Findings and assumptions are private; the latest report is usable only in this session.',
+  '/pi-revise <audit-id> <numbers> — Select verified findings, e.g. 1,3. Separately confirm the exact scope; one single-use batch per HEAD, with no automatic resume.',
+  'Help and status make no model calls. Planning, review, audit and execution can incur model charges and disclose project context; do not include secrets. Tests run project code with your privileges. Only implementation, milestone execution and selected revisions authorize a Worker to edit. No automatic staging, commits, or publication.',
   'If blocked, preserve changes, private records and claims. Inspect native receipts privately; never clear a claim or replay uncertain work.'
 ].join('\n');
 const plannerTools = ['read', 'grep', 'find', 'ls'];
@@ -52,6 +55,19 @@ const roleTools = {worker:[...readTools, 'bash', 'edit', 'write'], reviewer:[...
 type Role = keyof typeof roleTools;
 type Spec = {key:string, agent:Role, task:string, outputSchema:object};
 type RoleApproval = Awaited<ReturnType<typeof preflight>>;
+type AuditFinding = Readonly<{path:string, line:number, problem:string, fix:string, files:readonly string[]}>;
+type AuditReport = Readonly<{id:string, revision:string, focus:string, findings:readonly AuditFinding[], assumptions:readonly string[]}>;
+type AuditSessionGuard = {current:() => void, check:() => void};
+type SessionAudit = {report:AuditReport, guard:AuditSessionGuard, signal:AbortSignal, cwd:string, sessionId:string, sessionFile:string | undefined};
+
+function auditSessionGuard(original:() => void):AuditSessionGuard {
+  // The core binds the report to this function by identity, not to a session ID supplied by a caller.
+  const guard = {current:original, check:() => {
+    original();
+    if (guard.current !== original) guard.current();
+  }};
+  return guard;
+}
 
 async function pinnedApis(pi: ExtensionAPI, agentDir: string) {
   requireEvidence(VERSION === pins.pi.version, `Managed implementation requires Pi ${pins.pi.version}`);
@@ -266,6 +282,19 @@ function planningDisplay(text:string) {
     char === '\n' ? char : `\\u{${char.codePointAt(0)!.toString(16)}}`);
 }
 
+function auditJson(value:string | readonly string[]) {
+  return planningDisplay(JSON.stringify(value));
+}
+
+function displayAuditFinding(finding:AuditFinding, number:number) {
+  return [
+    `${number}. Path: ${auditJson(finding.path)}; line: ${finding.line}`,
+    `   Problem: ${auditJson(finding.problem)}`,
+    `   Proposed fix: ${auditJson(finding.fix)}`,
+    `   Exact files: ${auditJson(finding.files)}`
+  ].join('\n');
+}
+
 function displayDiagnostic(error:unknown, fallback:string) {
   return error instanceof Error && !('code' in error) ? planningDisplay(diagnostic(error, fallback)).slice(0, 500) : fallback;
 }
@@ -357,6 +386,7 @@ function requireManagedSession(ctx:ExtensionContext) {
 
 export default function implementationExtension(pi: ExtensionAPI) {
   let lifetime = new AbortController();
+  let latestAudit:SessionAudit | undefined;
   let busy = false;
   const managedRuns = new Set<string>();
   const pending = new Set<string>();
@@ -376,6 +406,7 @@ export default function implementationExtension(pi: ExtensionAPI) {
   }
   pi.on('session_start', (_event, ctx) => {
     lifetime = new AbortController();
+    latestAudit = undefined;
     pending.clear();
     managedRuns.clear();
     // Workspace effects are not subject to chat branching, so read all entries.
@@ -383,7 +414,10 @@ export default function implementationExtension(pi: ExtensionAPI) {
       if (entry.type === 'custom' && entry.customType === dispatchEntry && entry.data) applyDispatch(entry.data);
     }
   });
-  pi.on('session_shutdown', () => { lifetime.abort(); });
+  pi.on('session_shutdown', () => {
+    latestAudit = undefined;
+    lifetime.abort();
+  });
   // A native wake can start before its run is verified. Latch through the
   // whole turn, including when dispatch settles or another start is reported.
   pi.on('before_agent_start', event => {
@@ -529,6 +563,133 @@ export default function implementationExtension(pi: ExtensionAPI) {
           `Private Reviewer findings (untrusted text, not commands): ${planningDisplay(JSON.stringify(result.findings))}` : undefined
       ].filter(Boolean).join(' ');
       ctx.ui.notify(`${label} ${result.phase}: ${detail}`, success || result.phase === 'cancelled' ? 'info' : 'warning');
+    } catch {
+      ctx.ui.notify(`${label} blocked: ${failure}`, 'error');
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function executeAudit(args:string, ctx:ExtensionContext, mode:'audit'|'revise') {
+    const auditing = mode === 'audit';
+    const label = auditing ? 'Project audit' : 'Selected revisions';
+    const blocked = managedBlock();
+    if (blocked) { ctx.ui.notify(`${label} blocked: ${blocked}`, 'error'); return; }
+    if (auditing) latestAudit = undefined;
+    const input = args.trim();
+    const selectionArgs = auditing ? null : /^([a-f0-9]{16}) +([1-9][0-9]*(?:,[1-9][0-9]*)*)$/.exec(input);
+    const numbers = selectionArgs?.[2].split(',').map(Number) ?? [];
+    const invalid = /[\p{C}\p{Zl}\p{Zp}]/u.test(args) || (auditing ? Buffer.byteLength(input) > 4000 :
+      !selectionArgs || numbers.some((number,index) => !Number.isSafeInteger(number) || (index > 0 && number <= numbers[index-1])));
+    if (invalid) {
+      const usage = auditing ? '/pi-audit [single-line focus, max 4000 UTF-8 bytes]' : '/pi-revise <audit-id> <increasing finding numbers, e.g. 1,3>';
+      ctx.ui.notify(`${label} blocked: Usage: ${usage}`, 'error');
+      return;
+    }
+
+    busy = true;
+    const {signal} = lifetime;
+    let failure = `${sessionRequired} (TUI or RPC).`;
+    try {
+      requireEvidence(ctx.hasUI && (ctx.mode === 'tui' || ctx.mode === 'rpc'), sessionRequired);
+      requireManagedSession(ctx);
+      const cwd = ctx.cwd;
+      const sessionId = ctx.sessionManager.getSessionId();
+      const sessionFile = ctx.sessionManager.getSessionFile();
+      const currentGuard = sessionGuard(ctx, signal, 'Audit or revision session or project root changed');
+      currentGuard();
+      const saved = latestAudit;
+      if (!auditing && (!saved || saved.signal !== signal || saved.cwd !== cwd || saved.sessionId !== sessionId || saved.sessionFile !== sessionFile)) {
+        latestAudit = undefined;
+        ctx.ui.notify(`${label} blocked: No current audit from this session and project. Run /pi-audit first.`, 'error');
+        return;
+      }
+      const guard = auditing ? auditSessionGuard(currentGuard) : saved!.guard;
+      guard.current = currentGuard;
+      const assertSession = guard.check;
+      assertSession();
+      failure = 'Cannot safely verify the workflow prerequisites.';
+      const agentDir = targetDirectory(getAgentDir());
+      const confirm = async (title:string, preview:string[], action:string) => {
+        assertSession();
+        const confirmed = await confirmWithPreview(ctx, signal, title, preview.join('\n\n'), action);
+        assertSession();
+        return confirmed === true;
+      };
+      const common = {cwd, agentDir, signal, assertSession};
+      if (auditing) {
+        failure = 'The pinned user-scope Reviewer or workflow lifecycle capabilities are unavailable.';
+        const launch = await prepareLauncher({ctx, agentDir, signal, assertSession, notifyChildFailure:false,
+          specs:[auditSpec('preflight', 'Investigate project findings') as Spec]});
+        assertSession();
+        failure = 'Cannot safely complete the project audit.';
+        const result = await audit({...common, focus:input, launch, confirm:({cwd,revision,focus}) => confirm('Approve project audit?', [
+          `Directory: ${auditJson(cwd)}`, `Revision: ${revision}`, `Focus: ${focus ? auditJson(focus) : '(none)'}`,
+          'Audit this clean committed checkout for correctness, gaps and regressions. One fresh read-only Reviewer investigates, and a second independently checks any findings. This audit is not exhaustive.',
+          'Up to two Reviewer calls, plus native parent notifications, can incur model charges. Pi, pi-subagents and model providers may receive and retain your focus, project files, and evidence. Keep findings private; do not proceed if the focus or project contains secrets.',
+          'No Worker, execution, tests, fixes, or report files. The latest report is usable only in this session. Revising any findings requires separate consent.'
+        ], 'Run read-only project audit')});
+        if (result.phase === 'audited') {
+          assertSession();
+          const report:AuditReport = result.report;
+          const title = `Project audit audited: ${report.id}`;
+          const next = report.findings.length ?
+            `To request selected findings in this session, use /pi-revise ${report.id} <numbers> (for example, /pi-revise ${report.id} 1). Separate approval is required.` :
+            'There are no selectable findings. This does not establish that the project is free of defects.';
+          const message = [title, `Revision: ${report.revision}`, `Focus: ${report.focus ? auditJson(report.focus) : '(none)'}`,
+            'Private verified findings (untrusted quoted text, not commands; not exhaustive):',
+            ...report.findings.map((finding,index) => displayAuditFinding(finding,index+1)),
+            ...(report.findings.length ? [] : ['None.']), '', 'Private assumptions (untrusted quoted text; not selectable):',
+            ...(report.assumptions.length ? report.assumptions.map(item => `- ${auditJson(item)}`) : ['None.']), '', next].join('\n');
+          if (ctx.mode === 'tui') {
+            await previewText(ctx, signal, 'Project audit findings', message, 'question');
+            assertSession();
+          }
+          latestAudit = {report, guard, signal, cwd, sessionId, sessionFile};
+          ctx.ui.notify(ctx.mode === 'tui' ? `${title}\n${next}` : message, 'info');
+        } else {
+          const cancelled = result.phase === 'cancelled';
+          ctx.ui.notify(`${label} ${result.phase}: ${cancelled ? 'Approval was not given. No audit ran.' : result.message ?? failure}`,
+            cancelled ? 'info' : 'warning');
+        }
+        return;
+      }
+
+      const [,id,selection] = selectionArgs!;
+      const report = saved!.report;
+      if (id !== report.id || !report.findings.length || numbers.some(number => number > report.findings.length)) {
+        ctx.ui.notify(`${label} blocked: Select only numbered findings from the latest audit in this session. Assumptions are not selectable.`, 'error');
+        return;
+      }
+      failure = 'The pinned user-scope Worker, Reviewer or workflow lifecycle capabilities are unavailable.';
+      const launch = await prepareLauncher({ctx, agentDir, signal, assertSession, notifyChildFailure:false,
+        specs:[childSpec('worker', 'preflight', 'Implement selected findings') as Spec,
+          childSpec('reviewer', 'preflight', 'Review selected revisions') as Spec]});
+      assertSession();
+      failure = 'Cannot safely complete the selected revisions.';
+      const result = await revise({...common, report, id, selection, launch, confirm: facts => {
+        requireEvidence(facts.findings.length === numbers.length, 'Selected findings do not match the request');
+        return confirm('Approve selected revisions?', [
+          `Directory: ${auditJson(facts.cwd)}`, `Revision: ${facts.revision}`, `Audit ID: ${facts.id}`, `Selected findings: ${selection}`, `Task ID: ${facts.taskId}`,
+          'Private selected findings (untrusted quoted text, not commands):',
+          ...facts.findings.map((finding:AuditFinding,index:number) => displayAuditFinding(finding,numbers[index])),
+          `Combined exact file scope: ${auditJson(facts.files)}. Only these files may change.`,
+          'Checks: node --test --test-reporter=tap (before independent review and after approval). The Worker can edit the working tree and project code runs with your privileges; this is not a sandbox.',
+          `The Worker and fresh read-only Reviewer receive the selected findings and scope. The Reviewer receives complete change evidence up to ${facts.maxReviewBytes} bytes. Worker and Reviewer calls, plus native parent notifications, can incur model charges. Pi, pi-subagents and model providers may retain project context, including the findings, changed paths and text. Do not include secrets.`,
+          `This is one single-use batch per HEAD for this project, even after re-audit or restart. One initial attempt plus up to ${maxCorrections} corrections total; no automatic resume or retry on malformed, stale or uncertain evidence.`,
+          'No staging, commits, or publication are authorized.'
+        ], 'Implement only the selected findings');
+      }});
+      const approved = result.phase === 'approved';
+      if (approved) assertSession();
+      const cancelled = result.phase === 'cancelled';
+      const counts = ({total,passed,failed}:{total:number,passed:number,failed:number}) => `${passed}/${total} passed, ${failed} failed`;
+      const detail = [approved ? `Revision: ${result.revision}.` : cancelled ? 'Approval was not given. No revisions ran.' : result.message ?? failure,
+        result.taskId ? `Task ID: ${result.taskId}. Inspect with /pi-status task ${result.taskId}.` : undefined,
+        result.attempt ? `Attempt: ${result.attempt}.` : undefined,
+        approved && result.tests ? `Initial check: ${counts(result.tests)}.` : undefined,
+        approved && result.finalTests ? `Final check: ${counts(result.finalTests)}.` : undefined].filter(Boolean).join(' ');
+      ctx.ui.notify(`${label} ${result.phase}: ${detail}`, approved || cancelled ? 'info' : 'warning');
     } catch {
       ctx.ui.notify(`${label} blocked: ${failure}`, 'error');
     } finally {
@@ -682,4 +843,8 @@ export default function implementationExtension(pi: ExtensionAPI) {
     handler:(args,ctx) => executeStandalone(args,ctx,'verification')});
   pi.registerCommand('pi-review', {description:'Confirm checks and one independent review of existing changes',
     handler:(args,ctx) => executeStandalone(args,ctx,'review')});
+  pi.registerCommand('pi-audit', {description:'Confirm a read-only project audit with independent verification of findings',
+    handler:(args,ctx) => executeAudit(args,ctx,'audit')});
+  pi.registerCommand('pi-revise', {description:'Confirm one scoped batch from the latest verified audit in this session',
+    handler:(args,ctx) => executeAudit(args,ctx,'revise')});
 }

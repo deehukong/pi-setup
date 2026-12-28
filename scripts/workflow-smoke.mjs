@@ -1,5 +1,5 @@
 // Opt-in workflow contract tests. Supply a populated npm cache; no live Pi is used.
-// Reproduce: node scripts/workflow-smoke.mjs "$HOME/.npm" [--managed|--milestone|--plan|--standalone]
+// Reproduce: node scripts/workflow-smoke.mjs "$HOME/.npm" [--managed|--milestone|--plan|--standalone|--audit]
 import assert from 'node:assert/strict';
 import {spawn, spawnSync} from 'node:child_process';
 import {once} from 'node:events';
@@ -12,18 +12,20 @@ import {runManagedRpc} from './fixtures/workflow-smoke/managed-rpc.mjs';
 import {prepareMilestone, verifyMilestone} from './fixtures/workflow-smoke/milestone-check.mjs';
 import {verifyPlanning} from './fixtures/workflow-smoke/planning-check.mjs';
 import {inspect} from './fixtures/workflow-smoke/status-check.mjs';
+import {auditChecks} from './fixtures/workflow-smoke/audit-check.mjs';
 import {standaloneChecks} from './fixtures/workflow-smoke/standalone-check.mjs';
 import {digest} from '../workflows/gates.mjs';
 
 const pins = JSON.parse(readFileSync(new URL('../config/dependencies.json', import.meta.url)));
 const fixture = join(import.meta.dirname, 'fixtures/workflow-smoke');
 const [cache, mode, ...extra] = process.argv.slice(2);
-assert(cache && existsSync(join(cache, '_cacache')) && !extra.length && [undefined, '--managed', '--milestone', '--plan', '--standalone'].includes(mode),
-  'Supply a populated npm cache directory and optionally --managed, --milestone, --plan or --standalone');
+assert(cache && existsSync(join(cache, '_cacache')) && !extra.length && [undefined, '--managed', '--milestone', '--plan', '--standalone', '--audit'].includes(mode),
+  'Supply a populated npm cache directory and optionally --managed, --milestone, --plan, --standalone or --audit');
+const auditing = mode === '--audit';
 const standalone = mode === '--standalone';
 const planning = mode === '--plan';
 const milestone = mode === '--milestone' || planning;
-const managed = mode === '--managed' || milestone || standalone;
+const managed = mode === '--managed' || milestone || standalone || auditing;
 const extension = resolve(import.meta.dirname, '../extensions/implementation.ts');
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'workflow smoke ')));
 let provider;
@@ -61,7 +63,7 @@ try {
   };
   const gates = new URL('../workflows/gates.mjs', import.meta.url).href;
   const fingerprint = (cwd=project) => JSON.parse(run(process.execPath, ['--input-type=module', '-e',
-    `import {revision} from ${JSON.stringify(gates)}; console.log(JSON.stringify(revision(process.cwd(),{review:${standalone}})));`], cwd));
+    `import {revision} from ${JSON.stringify(gates)}; console.log(JSON.stringify(revision(process.cwd(),{review:${standalone || auditing}})));`], cwd));
   run(process.execPath, [npm, 'install', '--offline', '--no-audit', '--no-fund', '--ignore-scripts',
     ...[pins.pi, pins.subagents].map(pin => `${pin.package}@${pin.version}`)], npmRoot);
   const modules = join(npmRoot, 'node_modules');
@@ -72,9 +74,10 @@ try {
   symlinkSync(pi, join(bin, 'pi'));
   run(join(bin, 'git'), ['init', '--quiet', '--template='], project);
   const contractExtension = join(npmRoot, 'scripts/fixtures/workflow-smoke/contract-extension.ts');
-  const checks = standalone ? standaloneChecks({pi,extension,env,project,agent,git,run,fingerprint}) : undefined;
+  const scenario = auditing ? auditChecks : standalone ? standaloneChecks : undefined;
+  const checks = scenario?.({pi,extension,env,project,agent,git,run,fingerprint});
   if (managed) {
-    if (standalone) checks.prepare();
+    if (checks) checks.prepare();
     else copyFileSync(join(fixture, 'managed-check.mjs'), join(project, 'fixture.test.mjs'));
     if (milestone && !planning) prepareMilestone(project);
     run(git, ['add', 'fixture.test.mjs', ...milestone && !planning ? ['.gitignore','milestones/example.json'] : []], project);
@@ -89,7 +92,7 @@ try {
       copyFileSync(resolve(import.meta.dirname, '..', file), target);
     }
   }
-  provider = await startMockProvider({managed, milestone, standaloneReply:checks?.reply, beforeReview(reviewed, number) {
+  provider = await startMockProvider({managed, milestone, scenarioReply:checks?.reply, beforeReview(reviewed, number) {
     assert.equal(readFileSync(env.WORKFLOW_SMOKE_TEST_LOG, 'utf8'), 'tested\n'.repeat(milestone ? [1,2,4][number-1] : 1));
     assert.equal(reviewed, fingerprint().revision);
   }});
@@ -108,9 +111,9 @@ try {
     await verifyPlanning({pi,extension,env,project,agent,fingerprint,models,settings,git,run});
   }
   json('models.json', models(provider.baseUrl));
-  if (standalone) {
+  if (checks) {
     await checks.verify(provider,settings);
-    console.log(`PASS standalone smoke: Pi ${pins.pi.version} / pi-subagents ${pins.subagents.version} / ${process.platform}/${process.arch} Node ${process.versions.node}`);
+    console.log(`PASS ${auditing ? 'audit and revision' : 'standalone'} smoke: Pi ${pins.pi.version} / pi-subagents ${pins.subagents.version} / ${process.platform}/${process.arch} Node ${process.versions.node}`);
   } else if (milestone) {
     // Keep --plan's direct M5 handoff; --milestone also checks the resume command.
     await verifyMilestone({pi,extension,env,project,agent,provider,fingerprint,resume:!planning});
@@ -122,7 +125,7 @@ try {
     const state = join(agent, 'pi-setup', 'implementation', digest(project));
     const local = {pi,extension,env,project,provider,fingerprint};
     const help = await inspect(local,'/pi-help',/^Managed help:/);
-    for (const name of ['help','status','plan','implement','milestone','resume','verify','review']) assert(help.includes(`/pi-${name}`));
+    for (const name of ['help','status','plan','implement','milestone','resume','verify','review','audit','revise']) assert(help.includes(`/pi-${name}`));
     await inspect(local,'/pi-status',/^Managed status:.*unclaimed/is);
     await inspect(local,'/pi-status task managed-smoke',/^Managed status:.*not found/is);
     await inspect(local,'/pi-status task sensitive-fixture extra',/^Managed status:.*usage/is);

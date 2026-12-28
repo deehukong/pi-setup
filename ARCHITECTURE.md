@@ -121,6 +121,12 @@ The [future workflow commands](MILESTONES.md#workflow-roadmap--not-implemented) 
 
 These flows do not enter an implementation attempt, invoke a Worker, spend a correction, create a task journal or advance M5. Their local result is not recorded approval for any other workflow. Interrupted checks and uncertain dispatch keep the shared claim. See [M11 evidence and recovery](docs/m11-verification.md).
 
+### M12 audit and revision boundary
+
+`workflows/audit.mjs` uses the existing user-scope built-in Reviewer in two fresh contexts. The first inspects a clean project. The host validates structured results, tracked text citations and file scopes; a second Reviewer must approve the complete proposed finding set if nonempty. Assumptions remain separate. The adapter retains only the latest report for that running session. The core binds the original immutable object to the session guard, project identity and exact observed baseline. Neither a displayed ID nor a copied report is an execution credential.
+
+A revision requires an explicit selection and a new human decision after seeing the exact proposed changes and files. The reused M4 journal uses a task ID derived from HEAD, not the focus, a finding, a selection or an invocation. This conservatively allows one batch on that commit per canonical checkout and agent directory. An interrupted attempt cannot be resumed by changing a selection. M12 reuses M5 path rules, the shared implementation attempt, fixed tests and fresh review. A review response is bound to the specific attempt, scope, test counts and complete changes. No audit file, milestone, new scheduler or model assignment is needed. See [M12 verification](docs/m12-verification.md).
+
 ## Knowledge lifecycle
 
 The [on-demand Markdown index](knowledge/README.md) links existing guidance and native skills. Capture reusable lessons as private proposals. Remove identifying project details, check for duplicates, document scope, alternatives, evidence and last verification, and require explicit human approval of the sanitized text. Never harvest sessions automatically.

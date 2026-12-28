@@ -1,6 +1,6 @@
 # Pi Setup delivery plan
 
-**M0–M10 are published through `a4c4b4a`.** The fixes `fdea5af` and [`920361a`](docs/m4-verification.md#post-checkpoint-remediation) supersede the defective checkpoints `0433c6c` and `3f4afd7` respectively. See [M8](#m8--audit-and-consolidate-managed-workflows) for additional findings on the published baseline. M11 is implemented locally. M12–M16 are a design direction only. Approve implementation one milestone at a time. Do not use the live Pi installation as a test fixture.
+**M0–M11 are published through `225f191`.** The fixes `fdea5af` and [`920361a`](docs/m4-verification.md#post-checkpoint-remediation) supersede the defective checkpoints `0433c6c` and `3f4afd7` respectively. See [M8](#m8--audit-and-consolidate-managed-workflows) for additional findings on the published baseline. M12 is implemented locally. M13–M16 are a design direction only. Approve implementation one milestone at a time. Do not use the live Pi installation as a test fixture.
 
 ## M0 — Repository foundation
 
@@ -95,13 +95,20 @@ The [M10 hosted matrix](https://github.com/deehukong/pi-setup/actions/runs/52232
 - [x] Add `/pi-review [focus]` for a confirmed first gate, one fresh read-only Reviewer over existing changes, and final checks after approval. Bind results to the observed workspace and invocation.
 - [x] Reuse shared claims, interruption handling, native dispatch and evidence checks. No Worker, corrections, execution approval or milestone progress. See [M11 evidence](docs/m11-verification.md).
 
+The [M11 hosted matrix](https://github.com/deehukong/pi-setup/actions/runs/52239361338) passed all eight jobs on `225f191`. The Ubuntu Node 24 synthetic job passed on rerun after the first strict gate timed out. The commit and 120-second limit were unchanged.
+
+## M12 — Audit a project and revise selected findings
+
+- [x] Add `/pi-audit [focus]` for a read-only assessment of a clean checkout. Check source citations and require independent review of findings. Separate unverified assumptions.
+- [x] Add `/pi-revise <audit-id> <numbers>` for a separately confirmed selection from the latest same-session audit. Verify the checkout and enforce the combined file scope.
+- [x] Reuse the implementation journal and executable gates. Admit at most one batch per HEAD in this project, with two corrections total, including after re-audit or restart. See [M12 evidence](docs/m12-verification.md).
+
 ## Workflow roadmap — not implemented
 
 These are proposed capabilities, **not** installed commands, execution permissions or a promise of specific syntax. Each needs its own design review, implementation approval and acceptance evidence. Keep the existing commands usable throughout.
 
 | Milestone | Proposed scope | Required boundary |
 | --- | --- | --- |
-| M12 | `/pi-audit`, `/pi-revise`: assess project-wide gaps and correct selected findings | Audit read-only; separate verified findings from assumptions. Bind approved corrections to the observed revision and retain retry history. |
 | M13 | Additional language verification profiles | Select reviewed commands, not arbitrary shell text. Prove exit, output and interruption semantics per profile; missing tools must block. |
 | M14 | Bounded continuous milestone execution | Preserve the serial default. Require explicit scope, cost limits and stop conditions for any continuation policy. |
 | M15 | Dependency-aware parallel work | Only independently owned work in isolated upstream worktrees, at most two active children. Require integrated verification. |
