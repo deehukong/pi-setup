@@ -37,7 +37,7 @@ export async function inspect({pi,extension,env,project,provider,fingerprint},me
       }
       if (entry.type==='extension_ui_request') {
         assert(!['confirm','select','input','editor'].includes(entry.method),'Unexpected permission request');
-        if (entry.method==='notify' && /^Managed (help:|status:|milestone blocked:)/.test(entry.message)) {
+        if (entry.method==='notify' && /^(?:Managed (help:|status:|milestone blocked:)|Continuous milestone blocked:)/.test(entry.message)) {
           notices.push(entry.message);
           child.stdin.end();
         }

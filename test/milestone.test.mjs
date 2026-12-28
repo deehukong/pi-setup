@@ -7,7 +7,7 @@ import {devNull,tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {ChildNotDispatchedError,implement} from '../workflows/implementation.mjs';
 import {digest,revision} from '../workflows/gates.mjs';
-import {milestone,resumeMilestone} from '../workflows/milestone.mjs';
+import {continuousMilestone,milestone,resumeMilestone} from '../workflows/milestone.mjs';
 import {workflowStatus} from '../workflows/status.mjs';
 
 const green = `require('node:test')('real fixed check',()=>{});\n`;
@@ -61,11 +61,29 @@ function fixture(t,plan=planFixture(),ignore='/milestones/example.report.json\n/
         return child;
       } finally { running--; }
     },...options});
-  return {cwd,agentDir,write,read,run,git,manifest,report,root,journal,calls,approvals,plan,
+  const records = ()=>readdirSync(journal).sort().map(file=>JSON.parse(readFileSync(join(journal,file),'utf8')).event);
+  const batch = (step=()=>{},options={},preflight=()=>{}) => continuousMilestone({cwd,agentDir,id:'example',
+    taskIds:['one','two'],maxAttempts:4,maxTokens:100,assertSession:()=>{},
+    confirm:facts=>{approvals.push(facts);return true;},
+    launch:async (spec,verifyDispatch)=>{
+      assert.equal(++running,1,'continuous child launches are serial');
+      try {
+        await preflight(spec,verifyDispatch);
+        verifyDispatch();
+        const {kind,taskId} = records().at(-1);
+        assert.equal(kind,'intent');
+        calls.push(`${taskId}:${spec.key}`);
+        const value = spec.agent==='worker' ? {status:'completed'} : {revision:revision(cwd).revision,verdict:'approve',findings:''};
+        const child = {...spec,ok:true,resolvedContext:'fresh',runId:randomUUID(),structuredOutput:value,
+          reportedTokens:spec.agent==='worker' ? 2 : 3};
+        await step(spec,child,value,taskId);
+        return child;
+      } finally { running--; }
+    },...options});
+  return {cwd,agentDir,write,read,run,batch,git,manifest,report,root,journal,calls,approvals,plan,records,
     resume:(step,options)=>run('two',step,options,true),
     status:()=>workflowStatus({cwd,agentDir,kind:'milestone',id:'example'}),
     active:()=>existsSync(join(root,'active')),
-    records:()=>readdirSync(journal).sort().map(file=>JSON.parse(readFileSync(join(journal,file),'utf8')).event),
     one:()=>run('one',spec=>{if (spec.agent==='worker') write('first.txt','approved first\n');})};
 }
 
@@ -830,4 +848,457 @@ test('milestone never clobbers a report or uses an unapproved destination',async
       else absent(f,f.report);
     });
   }
+});
+
+function continuousPlan(length=3) {
+  const plan = planFixture();
+  for (const id of ['three','four','five'].slice(0,length-2)) {
+    plan.tasks.push({id,criterion:`private synthetic criterion ${id}`,dependsOn:[plan.tasks.at(-1).id],files:[`${id}.txt`]});
+  }
+  return plan;
+}
+
+function writeBatchTask(f,id) {
+  for (const path of f.plan.tasks.find(task=>task.id===id).files) f.write(path,`approved ${id}\n`);
+}
+
+const batchWork = f => (spec,_child,_value,id) => { if (spec.agent==='worker') writeBatchTask(f,id); };
+
+function countBatchChecks(f) {
+  f.write('unit.test.cjs',green+`require('fs').appendFileSync('../batch-checks','x');\n`);
+  f.git('add','unit.test.cjs');
+  f.git('commit','-qm','count fixed Node checks outside the checkout');
+  return () => existsSync(join(f.cwd,'../batch-checks')) ? f.read('../batch-checks').length : 0;
+}
+
+test('continuousMilestone confirms a snapshot, retains one claim and publishes unchanged v1 evidence',async t=>{
+  const f = fixture(t);
+  const checks = countBatchChecks(f);
+  const initial = revision(f.cwd).revision, head = f.git('rev-parse','HEAD');
+  const options = {taskIds:['one','two'],maxAttempts:4,maxTokens:10};
+  let confirmation, claim, lastGuard, prompts = 0;
+  options.confirm = async facts=>{
+    prompts++;
+    confirmation = structuredClone(facts);
+    assert.equal(f.active(),false);
+    await Promise.resolve();
+    options.taskIds.splice(0,2,'fake');
+    options.maxAttempts = options.maxTokens = 1;
+    facts.taskIds.reverse();
+    facts.plan.tasks[0].files.push('unapproved.txt');
+    facts.plan.tasks[1].criterion = 'unapproved criterion';
+    return true;
+  };
+  const result = await f.batch(async (spec,_child,value,taskId)=>{
+    const token = readFileSync(join(f.root,'active'),'utf8');
+    claim ??= token;
+    assert.equal(token,claim);
+    assert.deepEqual([spec.agentScope,spec.context,spec.worktree,spec.output],['user','fresh',false,false]);
+    assert.doesNotMatch(spec.task,/unapproved/);
+    if (spec.agent==='worker') {
+      const {criterion} = f.plan.tasks.find(task=>task.id===taskId);
+      assert(spec.task.includes(criterion));
+      if (taskId==='one') {
+        const no = ()=>assert.fail('overlapping work was admitted');
+        await assert.rejects(f.batch(no,{confirm:no}),/already claimed/);
+        await assert.rejects(implement({cwd:f.cwd,agentDir:f.agentDir,id:'standalone',task:'overlapping task',confirm:()=>true,launch:no}));
+      } else assert.doesNotMatch(spec.task,/criterion one/);
+      writeBatchTask(f,taskId);
+    } else {
+      assert.equal(value.revision,revision(f.cwd).revision);
+      const expected = taskId==='one' ? ['first.txt'] : ['first.txt','second.txt'];
+      const rows = JSON.parse(spec.task.split('\n').at(-1));
+      assert.deepEqual(rows.map(row=>row.path),expected);
+      if (taskId==='two') assert.match(spec.task,/criterion one.+criterion two/);
+    }
+  },options,(_spec,guard)=>{
+    if (lastGuard) assert.throws(lastGuard,'closed dispatch grants no future authority');
+    lastGuard = guard;
+  });
+  assert.deepEqual(confirmation,{cwd:f.cwd,id:'example',taskId:'one',plan:f.plan,planDigest:digest(f.read(f.manifest)),
+    revision:initial,corrections:0,maxReviewBytes:32768,taskIds:['one','two'],maxAttempts:4,maxTokens:10,checkpoint:null});
+  assert.deepEqual(result,{phase:'approved',revision:revision(f.cwd).revision,corrections:0,report:f.report,
+    completed:['one','two'],attempts:2,tokens:10,stop:'approved'});
+  assert.equal(prompts,1);
+  assert.throws(lastGuard);
+  assert.equal(checks(),4);
+  only(f,'one:worker-1','one:reviewer-1','two:worker-1','two:reviewer-1');
+  assert.equal(f.active(),false);
+  assert.equal(f.status(),'Milestone approved.');
+  assert.deepEqual(f.git('rev-parse','HEAD'),head);
+  assert.equal(f.git('diff','--cached','--name-only').length,0);
+  const events = f.records();
+  assert.deepEqual(events.map(event=>event.kind),['start','intent','settled','intent','settled','published']);
+  assert.equal(events[0].run,claim);
+  assert.equal(events[0].version,1);
+  const evidence = ({id,criterion,dependsOn,files},i) => [id,{criterionDigest:digest(criterion),dependsOn,files,tests:counts,
+    finalTests:counts,verdict:'approve',revision:events[2+2*i].revision,corrections:0}];
+  const expected = {version:1,id:'example',tasks:Object.fromEntries(f.plan.tasks.map(evidence)),
+    integrated:{verdict:'approve',revision:result.revision,tests:counts,finalTests:counts},corrections:0,remainingCorrections:2};
+  assert.equal(f.read(f.report),JSON.stringify(expected,null,2)+'\n');
+  assert.equal(events.at(-1).reportDigest,digest(f.read(f.report)));
+  assert.doesNotMatch(JSON.stringify(events),/tokens|budget|maxAttempts|taskIds|private synthetic/);
+  await assert.rejects(f.resume(()=>assert.fail('published M14 state cannot be resumed'),{
+    confirm:()=>assert.fail('published M14 state cannot be reconfirmed')}),/report|resumable/);
+});
+
+test('continuousMilestone rejects malformed scope, limits, callbacks and workspace before consent',async t=>{
+  const f = fixture(t,continuousPlan(5));
+  const no = ()=>assert.fail('invalid continuous request reached consent or launch');
+  const invalid = [
+    {taskIds:['one']},{taskIds:['one','two','three','four','five']},{taskIds:['one','one']},{taskIds:['two','one']},
+    {taskIds:['one','three']},{taskIds:['two','three']},{taskIds:['one','two\n']},{taskIds:['one','*']},
+    {taskIds:['one',new String('two')]},{taskIds:['one',,]},{taskIds:'one,two'},
+    {taskIds:Object.assign(Object.create(['one','two']),{length:2})},
+    {taskIds:new Proxy(['one','two'],{getOwnPropertyDescriptor(target,key){
+      return key==='length' ? {...Reflect.getOwnPropertyDescriptor(target,key),value:Infinity} : Reflect.getOwnPropertyDescriptor(target,key);
+    }})},
+    {maxAttempts:2},{maxAttempts:5},{maxAttempts:7},{maxAttempts:'4'},{maxAttempts:4.5},
+    {maxTokens:0},{maxTokens:10000001},{maxTokens:'100'},{maxTokens:Infinity},
+    {taskId:'one'},{extra:true},{[Symbol('extra')]:true},{assertSession:null},{assertSession:async()=>{}},
+    {assertSession:()=>{throw Error('private unsafe session');}}
+  ];
+  const access = ['one','two'];
+  Object.defineProperty(access,'1',{get:no});
+  invalid.push({taskIds:access});
+  for (const options of invalid) await assert.rejects(f.batch(no,{confirm:no,...options}),/Invalid|session|next milestone task|contiguous/);
+  await assert.rejects(continuousMilestone({cwd:f.cwd,agentDir:f.agentDir,id:'example',taskIds:['one','two'],maxAttempts:4,
+    get maxTokens(){return no();},confirm:no,launch:no,assertSession:()=>{}}),/Invalid/);
+  const gitChecks = [
+    ['remote.fixture.promisor','true'],['remote.fixture.partialclonefilter','blob:none']
+  ];
+  for (const [key,value] of gitChecks) {
+    f.git('config',key,value);
+    await assert.rejects(f.batch(no,{confirm:no}),/unsafe/);
+    f.git('config','--unset',key);
+  }
+  await assert.rejects(f.batch(no,{confirm:no,cwd:join(f.cwd,'milestones')}),/unsafe/);
+  f.write('first.txt','preserve existing change');
+  await assert.rejects(f.batch(no,{confirm:no}),/clean committed baseline/);
+  assert.equal(f.read('first.txt'),'preserve existing change');
+  assert.equal(existsSync(f.root),false);
+  only(f);
+});
+
+test('continuousMilestone decline and re-admission preserve the exact clean or paused boundary',async t=>{
+  const f = fixture(t,continuousPlan());
+  const no = ()=>assert.fail('unadmitted continuous child');
+  await assert.rejects(f.batch(no,{confirm:()=>1}),/approval required/);
+  await assert.rejects(f.batch(no,{confirm:()=>{throw Error('private UI error');}}),/confirmation unavailable/);
+  assert.equal(existsSync(f.root),false);
+  const first = await f.one();
+  const tip = f.records();
+  const witness = readFileSync(`${f.journal}.tip`,'utf8');
+  const taskIds = ['two','three'];
+  await assert.rejects(f.batch(no,{taskIds,confirm:facts=>{
+    assert.equal(facts.checkpoint,witness);
+    assert.equal(facts.revision,first.revision);
+    assert.equal(facts.taskId,'two');
+    assert.equal(facts.corrections,0);
+    return false;
+  }}),/approval required/);
+  assert.deepEqual(f.records(),tip);
+  const ref = f.git('symbolic-ref','HEAD').toString().trim();
+  f.git('branch','same-commit');
+  await assert.rejects(f.batch(no,{taskIds,confirm:()=>{
+    f.git('symbolic-ref','HEAD','refs/heads/same-commit');
+    return true;
+  }}),/HEAD or index changed/);
+  f.git('symbolic-ref','HEAD',ref);
+  const rewritten = structuredClone(tip);
+  rewritten[2].children[1] = randomUUID();
+  await assert.rejects(f.batch(no,{taskIds,confirm:()=>{rewriteReceiptChain(f,rewritten); return true;}}),/checkpoint changed/);
+  assert.deepEqual(f.records(),rewritten);
+  assert.equal(f.active(),false);
+  absent(f,f.report);
+  only(f,'one:worker-1','one:reviewer-1');
+});
+
+test('continuousMilestone attempt reservation pauses before another intent; M10 can replay that pause',async t=>{
+  const f = fixture(t);
+  const checks = countBatchChecks(f);
+  const result = await f.batch(batchWork(f),{maxAttempts:3});
+  assert.deepEqual(result,{phase:'paused',revision:revision(f.cwd).revision,corrections:0,completed:['one'],attempts:1,tokens:5,stop:'attempt_limit'});
+  assert.equal(checks(),2);
+  assert.deepEqual(f.records().map(event=>event.kind),['start','intent','settled']);
+  only(f,'one:worker-1','one:reviewer-1');
+  assert.match(f.status(),/Milestone paused \(1\/2 complete/);
+  assert.equal(f.active(),false);
+  absent(f,'second.txt');
+  absent(f,f.report);
+  const final = await f.resume(spec=>{if (spec.agent==='worker') writeBatchTask(f,'two');});
+  assert.deepEqual(final,{phase:'approved',revision:revision(f.cwd).revision,corrections:0,taskId:'two',report:f.report});
+  assert.equal(checks(),4);
+  assert.equal(f.status(),'Milestone approved.');
+});
+
+test('continuousMilestone starts at an M5 pause, carries corrections, and stops at the declared scope',async t=>{
+  const f = fixture(t,continuousPlan(5));
+  const start = await f.run('one',(spec,_child,value)=>{
+    if (spec.agent==='worker') f.write('first.txt',`approved one ${spec.key}\n`);
+    else if (spec.key==='reviewer-1') Object.assign(value,{verdict:'changes_requested',findings:'old correction'});
+  });
+  assert.equal(start.corrections,1);
+  const witness = readFileSync(`${f.journal}.tip`,'utf8');
+  const no = ()=>assert.fail('bad budget was admitted');
+  for (const maxAttempts of [1,4]) await assert.rejects(
+    f.batch(no,{taskIds:['two','three'],maxAttempts,confirm:no}),/attempt limit/);
+  const result = await f.batch((spec,_child,value,id)=>{
+    if (spec.agent==='worker') {
+      if (id==='three') assert.doesNotMatch(spec.task,/fresh correction|old correction/);
+      else if (spec.key==='worker-2') assert.match(spec.task,/fresh correction/);
+      else assert.doesNotMatch(spec.task,/old correction/);
+      for (const file of f.plan.tasks.find(task=>task.id===id).files) f.write(file,`approved ${id} ${spec.key}\n`);
+    } else if (id==='two' && spec.key==='reviewer-1') Object.assign(value,{verdict:'changes_requested',findings:'fresh correction'});
+  },{taskIds:['two','three'],maxAttempts:3});
+  assert.equal(f.approvals.length,2);
+  assert.deepEqual([f.approvals[1].checkpoint,f.approvals[1].revision,f.approvals[1].corrections],[witness,start.revision,1]);
+  assert.deepEqual(result,{phase:'paused',revision:revision(f.cwd).revision,corrections:2,completed:['two','three'],attempts:3,tokens:15,stop:'scope'});
+  assert.deepEqual(f.records().filter(event=>event.kind==='intent').map(({taskId,attempt,corrections})=>[taskId,attempt,corrections]),
+    [['one',1,0],['one',2,1],['two',1,1],['two',2,2],['three',1,2]]);
+  assert.equal(f.active(),false);
+  assert.match(f.status(),/3\/5 complete; 0 corrections remaining/);
+  absent(f,'four.txt');
+  absent(f,f.report);
+  // A new, explicitly confirmed batch receives its own invocation limits, but not new corrections.
+  const final = await f.batch(batchWork(f),{taskIds:['four','five'],maxAttempts:2});
+  assert.deepEqual(final,{phase:'approved',revision:revision(f.cwd).revision,corrections:2,completed:['four','five'],attempts:2,
+    tokens:10,stop:'approved',report:f.report});
+  assert.equal(JSON.parse(f.read(f.report)).remainingCorrections,0);
+});
+
+test('continuousMilestone enforces a shared reported-token cutoff without spending another correction',async t=>{
+  for (const [label,threshold,phase,reason,checks,children] of [
+    ['Worker meets limit',2,'blocked','child_not_dispatched',1,['worker-1']],
+    ['Worker overshoots',1,'blocked','child_not_dispatched',1,['worker-1']],
+    ['Reviewer requests change',5,'blocked','child_not_dispatched',1,['worker-1','reviewer-1']],
+    ['initial checks fail',2,'blocked','child_not_dispatched',1,['worker-1']],
+    ['approved final checks fail',5,'blocked','child_not_dispatched',2,['worker-1','reviewer-1']],
+    ['approval overshoots and pauses',3,'paused',undefined,2,['worker-1','reviewer-1']]
+  ]) await t.test(label,async sub=>{
+    const plan = planFixture();
+    const failsFirst = label==='initial checks fail', failsFinal = label==='approved final checks fail';
+    if (failsFirst || failsFinal) plan.tasks[0].files.push('unit.test.cjs');
+    const f = fixture(sub,plan);
+    const runs = countBatchChecks(f);
+    const result = await f.batch((spec,_child,value,id)=>{
+      if (spec.agent==='worker') {
+        writeBatchTask(f,id);
+        if (failsFirst || failsFinal) f.write('unit.test.cjs',green+
+          `require('fs').appendFileSync('../batch-checks','x');\n`+
+          (failsFirst ? red : `if (require('fs').readFileSync('../batch-checks','utf8').length>1) { ${red} }`));
+      } else if (label==='Reviewer requests change') Object.assign(value,{verdict:'changes_requested',findings:'do not spend again'});
+    },{maxAttempts:3,maxTokens:threshold});
+    assert.deepEqual([result.phase,result.reason,result.stop,result.tokens,result.attempts,result.corrections,result.completed],
+      [phase,reason,'token_limit',children.length===1 ? 2 : 5,1,0,phase==='paused' ? ['one'] : []]);
+    only(f,...children.map(key=>`one:${key}`));
+    assert.equal(runs(),checks);
+    assert.deepEqual(f.records().map(event=>event.kind),['start','intent','settled']);
+    const settled = f.records().at(-1);
+    assert.equal(settled.outcome,phase==='paused' ? 'approved' : 'blocked');
+    assert.equal(settled.reason,reason ?? null);
+    assert.equal(settled.children.length,children.length);
+    assert.equal(f.active(),false);
+    assert.match(f.status(),phase==='paused' ? /paused/ : /blocked/);
+    absent(f,f.report);
+  });
+});
+
+test('continuousMilestone gives verified-token pause priority over scope and preserves exhaustion priority',async t=>{
+  await t.test('token priority over scope and reservation',async sub=>{
+    const f = fixture(sub,continuousPlan());
+    const result = await f.batch(batchWork(f),{maxTokens:10});
+    assert.deepEqual(result,{phase:'paused',revision:revision(f.cwd).revision,corrections:0,completed:['one','two'],attempts:2,
+      tokens:10,stop:'token_limit'});
+    only(f,'one:worker-1','one:reviewer-1','two:worker-1','two:reviewer-1');
+    absent(f,'three.txt');
+    absent(f,f.report);
+  });
+  await t.test('shared corrections exhausted before token cutoff can cause a correction',async sub=>{
+    const f = fixture(sub,continuousPlan());
+    const first = await f.run('one',(spec,_child,value)=>{
+      if (spec.agent==='worker') f.write('first.txt',`approved ${spec.key}\n`);
+      else if (spec.key!=='reviewer-3') Object.assign(value,{verdict:'changes_requested',findings:'legacy correction'});
+    });
+    assert.equal(first.corrections,2);
+    const result = await f.batch((spec,_child,value,id)=>{
+      if (spec.agent==='worker') writeBatchTask(f,id);
+      else Object.assign(value,{verdict:'changes_requested',findings:'cannot spend any correction'});
+    },{taskIds:['two','three'],maxAttempts:2,maxTokens:5});
+    assert.deepEqual([result.phase,result.reason,result.stop,result.tokens,result.attempts,result.corrections,result.completed],
+      ['blocked','corrections_exhausted','blocked',5,1,2,[]]);
+    assert.equal(f.records().at(-1).reason,'corrections_exhausted');
+    assert.deepEqual(f.calls.slice(-2),['two:worker-1','two:reviewer-1']);
+    absent(f,'three.txt');
+  });
+});
+
+test('continuousMilestone only charges verified, positive safe usage; unavailable evidence never authorizes another child',async t=>{
+  for (const [label,stage,invalid,uncertain] of [
+    ['missing','worker',child=>delete child.reportedTokens],
+    ['zero','worker',child=>{child.reportedTokens=0;}],
+    ['negative','worker',child=>{child.reportedTokens=-1;}],
+    ['fraction','worker',child=>{child.reportedTokens=0.1;}],
+    ['string','worker',child=>{child.reportedTokens='2';}],
+    ['getter','worker',child=>Object.defineProperty(child,'reportedTokens',{get(){assert.fail('usage getter invoked');}})],
+    ['inherited','worker',child=>{delete child.reportedTokens; Object.setPrototypeOf(child,{reportedTokens:2});}],
+    ['missing reviewer','reviewer',child=>delete child.reportedTokens],
+    ['arithmetic overflow','reviewer',child=>{child.reportedTokens=Number.MAX_SAFE_INTEGER;}],
+    ['invalid child takes precedence','worker',child=>{child.runId='invalid';delete child.reportedTokens;},true]
+  ]) await t.test(label,async sub=>{
+    const f = fixture(sub);
+    const runs = countBatchChecks(f);
+    const result = await f.batch((spec,child,_value,id)=>{
+      if (spec.agent==='worker') writeBatchTask(f,id);
+      if (spec.agent===stage) invalid(child);
+    });
+    assert.deepEqual([result.phase,result.reason,result.stop,result.tokens,result.attempts,result.completed],
+      ['blocked',uncertain ? 'child_evidence_uncertain' : 'invalid_evidence_or_drift',uncertain ? 'blocked' : 'usage_unavailable',
+        stage==='worker' ? 0 : 2,1,[]]);
+    assert.equal(f.active(),Boolean(uncertain));
+    assert.equal(runs(),stage==='worker' ? 0 : 1);
+    const children = stage==='worker' ? ['one:worker-1'] : ['one:worker-1','one:reviewer-1'];
+    only(f,...children);
+    assert.equal(f.records().at(-1).kind,uncertain ? 'intent' : 'settled');
+    if (!uncertain) assert.equal(f.records().at(-1).children.length,children.length);
+    absent(f,f.report);
+    absent(f,'second.txt');
+  });
+});
+
+test('continuousMilestone rechecks workspace, claim, checkpoint, session and abort at asynchronous native preflight',async t=>{
+  for (const [fault,stage,reason] of [
+    ['same-commit branch','worker','invalid_evidence_or_drift'],['index flag','reviewer','invalid_evidence_or_drift'],
+    ['working revision','reviewer','invalid_evidence_or_drift'],['promisor config','reviewer','invalid_evidence_or_drift'],
+    ['tip','worker','checkpoint_unavailable'],['claim replacement','reviewer','checkpoint_unavailable'],
+    ['session','worker','invalid_evidence_or_drift'],['abort','reviewer','interrupted']
+  ]) await t.test(fault,async sub=>{
+    const f = fixture(sub);
+    const checks = countBatchChecks(f);
+    f.git('branch','same-commit');
+    const controller = new AbortController();
+    let valid = true;
+    const result = await f.batch(batchWork(f),{signal:controller.signal,assertSession:()=>{
+      if (!valid) throw Error('private session identity');
+    }},async spec=>{
+      if (spec.agent!==stage) return;
+      await new Promise(resolve=>setImmediate(resolve));
+      if (fault==='same-commit branch') f.git('symbolic-ref','HEAD','refs/heads/same-commit');
+      if (fault==='index flag') f.git('update-index','--skip-worktree','first.txt');
+      if (fault==='working revision') f.write('first.txt','unexpected post-test bytes');
+      if (fault==='promisor config') f.git('config','remote.example.promisor','true');
+      if (fault==='tip') writeFileSync(`${f.journal}.tip`,'f'.repeat(64));
+      if (fault==='claim replacement') {
+        const lock = join(f.root,'active');
+        const contents = readFileSync(lock);
+        rmSync(lock);
+        writeFileSync(lock,contents,{mode:0o600});
+      }
+      if (fault==='session') valid=false;
+      if (fault==='abort') controller.abort();
+    });
+    assert.deepEqual([result.phase,result.reason,result.stop,result.tokens,result.attempts,result.completed],
+      ['blocked',reason,'blocked',stage==='worker' ? 0 : 2,1,[]]);
+    assert.equal(f.active(),true);
+    assert.equal(f.records().at(-1).kind,'intent');
+    assert.equal(checks(),stage==='worker' ? 0 : 1);
+    only(f,...(stage==='worker' ? [] : ['one:worker-1']));
+    absent(f,'second.txt');
+    absent(f,f.report);
+    await assert.rejects(f.batch(()=>assert.fail('unfinished intent was replayed')),/already claimed/);
+  });
+});
+
+test('continuousMilestone cannot advance on an unchecked, lost, replayed or mutated child result',async t=>{
+  for (const fault of ['unchecked send','lost completion','cross-task replay','mutated stage spec']) await t.test(fault,async sub=>{
+    const f = fixture(sub);
+    let prior;
+    const noGuard = {launch:spec=>({ok:true,key:spec.key,agent:spec.agent,resolvedContext:'fresh',runId:randomUUID(),
+      structuredOutput:{status:'completed'},reportedTokens:2})};
+    const result = await f.batch((spec,child,_value,id)=>{
+      if (spec.agent!=='worker') return;
+      writeBatchTask(f,id);
+      if (fault==='lost completion') throw Error('private unverified native response');
+      if (fault==='mutated stage spec') spec.key = child.key = 'injected-key';
+      if (fault==='cross-task replay') {
+        prior ??= child.runId;
+        child.runId = prior;
+      }
+    },fault==='unchecked send' ? noGuard : {});
+    const replay = fault==='cross-task replay';
+    assert.deepEqual([result.phase,result.reason,result.stop,result.tokens,result.attempts,result.completed],
+      ['blocked','child_evidence_uncertain','blocked',replay ? 5 : 0,replay ? 2 : 1,replay ? ['one'] : []]);
+    assert.equal(f.active(),true);
+    assert.equal(f.records().at(-1).kind,'intent');
+    assert.equal(f.records().at(-1).taskId,replay ? 'two' : 'one');
+    if (replay) only(f,'one:worker-1','one:reviewer-1','two:worker-1');
+    else only(f,...(fault==='unchecked send' ? [] : ['one:worker-1']));
+    absent(f,f.report);
+    await assert.rejects(f.batch(()=>assert.fail('uncertain writer was replayed')),/already claimed/);
+  });
+});
+
+test('continuousMilestone rejects cross-task edits and does not present them for fresh review',async t=>{
+  const f = fixture(t);
+  const checks = countBatchChecks(f);
+  const result = await f.batch((spec,_child,_value,id)=>{
+    if (spec.agent==='worker') {
+      writeBatchTask(f,id);
+      if (id==='two') f.write('first.txt','second worker edited a completed task');
+    }
+  });
+  assert.deepEqual([result.phase,result.reason,result.stop,result.tokens,result.attempts,result.completed],
+    ['blocked','out_of_scope','blocked',7,2,['one']]);
+  assert.equal(f.read('first.txt'),'second worker edited a completed task');
+  assert.equal(checks(),2);
+  assert.equal(f.active(),false);
+  assert.match(f.status(),/blocked/);
+  absent(f,f.report);
+  only(f,'one:worker-1','one:reviewer-1','two:worker-1');
+});
+
+test('continuousMilestone rechecks after a verified Reviewer and after final tests without publishing on drift',async t=>{
+  for (const fault of ['Reviewer changed the diff','final Node checks created a report']) await t.test(fault,async sub=>{
+    const plan = planFixture();
+    const fromTests = fault.startsWith('final');
+    if (fromTests) plan.tasks[1].files.push('unit.test.cjs');
+    const f = fixture(sub,plan);
+    const count = countBatchChecks(f);
+    const result = await f.batch((spec,_child,_value,id)=>{
+      if (spec.agent==='worker') {
+        writeBatchTask(f,id);
+        if (fromTests && id==='two') f.write('unit.test.cjs',green+`const fs = require('fs');
+          fs.appendFileSync('../batch-checks','x');
+          if (fs.readFileSync('../batch-checks','utf8').length===4) fs.writeFileSync('${f.report}','preserve this report');`);
+      } else if (!fromTests && id==='two') f.write('second.txt','unverified reviewer change');
+    });
+    assert.deepEqual([result.phase,result.reason,result.tokens,result.attempts,result.completed],
+      ['blocked','invalid_evidence_or_drift',10,2,['one']]);
+    assert.equal(count(),fromTests ? 4 : 3);
+    assert.equal(f.active(),true);
+    assert.equal(f.records().at(-1).kind,'intent');
+    if (fromTests) assert.equal(f.read(f.report),'preserve this report');
+    else absent(f,f.report);
+    only(f,'one:worker-1','one:reviewer-1','two:worker-1','two:reviewer-1');
+  });
+});
+
+test('continuousMilestone can consume the full six-intent ceiling across four explicitly authorized tasks',async t=>{
+  const f = fixture(t,continuousPlan(4));
+  const checks = countBatchChecks(f);
+  const result = await f.batch((spec,_child,value,id)=>{
+    if (spec.agent==='worker') {
+      for (const file of f.plan.tasks.find(task=>task.id===id).files) f.write(file,`approved ${id} ${spec.key}\n`);
+    } else if (['one','four'].includes(id) && spec.key==='reviewer-1') {
+      Object.assign(value,{verdict:'changes_requested',findings:'one authorized correction'});
+    }
+  },{taskIds:['one','two','three','four'],maxAttempts:6,maxTokens:10000000});
+  assert.deepEqual([result.phase,result.stop,result.completed,result.attempts,result.tokens,result.corrections],
+    ['approved','approved',['one','two','three','four'],6,30,2]);
+  assert.equal(checks(),10);
+  assert.equal(f.calls.length,12);
+  assert.equal(f.approvals.length,1);
+  assert.deepEqual(f.records().filter(event=>event.kind==='intent').map(({taskId,attempt,corrections})=>[taskId,attempt,corrections]),
+    [['one',1,0],['one',2,1],['two',1,1],['three',1,1],['four',1,1],['four',2,2]]);
+  assert.equal(f.status(),'Milestone approved.');
 });

@@ -90,7 +90,27 @@ function isObservedProcessClosure(instance) {
   return Number.isSafeInteger(pid) && pid > 0;
 }
 
-export function verifiedChild({status, completion, receipt, proof, child, childProof, spec, launchContractDigest, model}) {
+function correlatedReportedTokens(value, result) {
+  // The awaited workflow value's own result row has no run ID on this pin.
+  // Its containing value and the completion result are correlated below.
+  if (!Array.isArray(value.results) || value.results.length !== 1) return;
+  const [row] = value.results;
+  if (!isRecord(row) || row.index !== 0 || row.exitCode !== 0 || row.agent !== value.agent ||
+      (row.runId !== undefined && row.runId !== value.runId)) return;
+  const statusUsage = row.usage;
+  const completionUsage = result.usage;
+  if (!isRecord(statusUsage) || !isRecord(completionUsage)) return;
+  let total = 0;
+  for (const component of ['input', 'output', 'cacheRead', 'cacheWrite', 'turns']) {
+    if (!Object.hasOwn(statusUsage, component) || !Object.hasOwn(completionUsage, component)) return;
+    const count = statusUsage[component];
+    if (!Number.isSafeInteger(count) || count < (component === 'turns' ? 1 : 0) || count !== completionUsage[component]) return;
+    if (component !== 'turns') total += count;
+  }
+  return Number.isSafeInteger(total) && total > 0 ? total : undefined;
+}
+
+export function verifiedChild({status, completion, receipt, proof, child, childProof, spec, launchContractDigest, model, measureUsage = false}) {
   const {key, agent} = spec;
   const value = status.workflow?.value;
   const runId = value?.runId;
@@ -137,5 +157,5 @@ export function verifiedChild({status, completion, receipt, proof, child, childP
   }
   const runner = closuresById.get(process.runnerProcessInstanceId);
   requireEvidence(runner?.kind === 'runner' && runner.exitCode === 0 && runner.signal === null, terminalError);
-  return value;
+  return measureUsage ? {...value, reportedTokens:correlatedReportedTokens(value, result)} : value;
 }

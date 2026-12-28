@@ -1,5 +1,5 @@
 // Opt-in workflow contract tests. Supply a populated npm cache; no live Pi is used.
-// Reproduce: node scripts/workflow-smoke.mjs "$HOME/.npm" [--managed|--milestone|--plan|--standalone|--audit|--profiles]
+// Reproduce: node scripts/workflow-smoke.mjs "$HOME/.npm" [--managed|--milestone|--plan|--standalone|--audit|--profiles|--continuous]
 import assert from 'node:assert/strict';
 import {spawn, spawnSync} from 'node:child_process';
 import {once} from 'node:events';
@@ -15,19 +15,21 @@ import {inspect} from './fixtures/workflow-smoke/status-check.mjs';
 import {auditChecks} from './fixtures/workflow-smoke/audit-check.mjs';
 import {standaloneChecks} from './fixtures/workflow-smoke/standalone-check.mjs';
 import {profileChecks} from './fixtures/workflow-smoke/profiles-check.mjs';
+import {continuousChecks} from './fixtures/workflow-smoke/continuous-check.mjs';
 import {digest} from '../workflows/gates.mjs';
 
 const pins = JSON.parse(readFileSync(new URL('../config/dependencies.json', import.meta.url)));
 const fixture = join(import.meta.dirname, 'fixtures/workflow-smoke');
 const [cache, mode, ...extra] = process.argv.slice(2);
-assert(cache && existsSync(join(cache, '_cacache')) && !extra.length && [undefined, '--managed', '--milestone', '--plan', '--standalone', '--audit', '--profiles'].includes(mode),
-  'Supply a populated npm cache directory and optionally --managed, --milestone, --plan, --standalone, --audit or --profiles');
+assert(cache && existsSync(join(cache, '_cacache')) && !extra.length && [undefined, '--managed', '--milestone', '--plan', '--standalone', '--audit', '--profiles', '--continuous'].includes(mode),
+  'Supply a populated npm cache directory and optionally --managed, --milestone, --plan, --standalone, --audit, --profiles or --continuous');
+const continuous = mode === '--continuous';
 const profiles = mode === '--profiles';
 const auditing = mode === '--audit';
 const standalone = mode === '--standalone';
 const planning = mode === '--plan';
 const milestone = mode === '--milestone' || planning;
-const managed = mode === '--managed' || milestone || standalone || auditing || profiles;
+const managed = mode === '--managed' || milestone || standalone || auditing || profiles || continuous;
 const extension = resolve(import.meta.dirname, '../extensions/implementation.ts');
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'workflow smoke ')));
 let provider;
@@ -76,7 +78,7 @@ try {
   symlinkSync(pi, join(bin, 'pi'));
   run(join(bin, 'git'), ['init', '--quiet', '--template='], project);
   const contractExtension = join(npmRoot, 'scripts/fixtures/workflow-smoke/contract-extension.ts');
-  const scenario = profiles ? profileChecks : auditing ? auditChecks : standalone ? standaloneChecks : undefined;
+  const scenario = continuous ? continuousChecks : profiles ? profileChecks : auditing ? auditChecks : standalone ? standaloneChecks : undefined;
   const checks = scenario?.({pi,extension,env,project,agent,git,run,fingerprint});
   if (managed) {
     if (checks) checks.prepare();
@@ -94,7 +96,7 @@ try {
       copyFileSync(resolve(import.meta.dirname, '..', file), target);
     }
   }
-  provider = await startMockProvider({managed, milestone, scenarioReply:checks?.reply, beforeReview(reviewed, number) {
+  provider = await startMockProvider({managed, milestone, scenarioReply:checks?.reply, reportUsage:checks?.reportUsage, beforeReview(reviewed, number) {
     assert.equal(readFileSync(env.WORKFLOW_SMOKE_TEST_LOG, 'utf8'), 'tested\n'.repeat(milestone ? [1,2,4][number-1] : 1));
     assert.equal(reviewed, fingerprint().revision);
   }});
@@ -115,7 +117,7 @@ try {
   json('models.json', models(provider.baseUrl));
   if (checks) {
     await checks.verify(provider,settings);
-    console.log(`PASS ${profiles ? 'verification profiles' : auditing ? 'audit and revision' : 'standalone'} smoke: Pi ${pins.pi.version} / pi-subagents ${pins.subagents.version} / ${process.platform}/${process.arch} Node ${process.versions.node}`);
+    console.log(`PASS ${continuous ? 'continuous milestone' : profiles ? 'verification profiles' : auditing ? 'audit and revision' : 'standalone'} smoke: Pi ${pins.pi.version} / pi-subagents ${pins.subagents.version} / ${process.platform}/${process.arch} Node ${process.versions.node}`);
   } else if (milestone) {
     // Keep --plan's direct M5 handoff; --milestone also checks the resume command.
     await verifyMilestone({pi,extension,env,project,agent,provider,fingerprint,resume:!planning});

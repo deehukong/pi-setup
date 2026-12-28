@@ -1,6 +1,6 @@
 # Pi Setup delivery plan
 
-**M0–M12 are published through `8e1aa52`.** The fixes `fdea5af` and [`920361a`](docs/m4-verification.md#post-checkpoint-remediation) supersede the defective checkpoints `0433c6c` and `3f4afd7` respectively. See [M8](#m8--audit-and-consolidate-managed-workflows) for additional findings on the published baseline. M13 is implemented locally. M14–M16 are a design direction only. Approve implementation one milestone at a time. Do not use the live Pi installation as a test fixture.
+**M0–M13 are published through `62bff28`.** The fixes `fdea5af` and [`920361a`](docs/m4-verification.md#post-checkpoint-remediation) supersede the defective checkpoints `0433c6c` and `3f4afd7` respectively. See [M8](#m8--audit-and-consolidate-managed-workflows) for additional findings on the published baseline. M14 is implemented locally. M15–M16 are a design direction only. Approve implementation one milestone at a time. Do not use the live Pi installation as a test fixture.
 
 ## M0 — Repository foundation
 
@@ -111,13 +111,20 @@ M12 `0639587` needed a [CI correction](docs/m12-verification.md#ci-correction-af
 - [x] Select only reviewed commands. Require matching tool identity, complete results and successful checks; block missing tools and uncertain evidence.
 - [x] Exercise real Python and Go suites and the opt-in Pi adapter in isolation. See [M13 verification](docs/m13-verification.md).
 
+The [CI correction](docs/m13-verification.md#hosted-ci-correction) supplies Go explicitly after `b8e65ec` exposed a missing tool on hosted macOS. [All eight jobs passed](https://github.com/deehukong/pi-setup/actions/runs/52359218702) on `62bff28`.
+
+## M14 — Bounded continuous milestone execution
+
+- [x] Keep one-task defaults. Require one explicit decision on a named contiguous scope, an attempt ceiling, a reported token limit and mandatory stops.
+- [x] Continue serially under one claim only after verified tasks, preserving the shared correction budget and cumulative review. Never persist permission to restart.
+- [x] Exercise the opt-in path, stopping and single-task recovery with disposable native processes. See [M14 evidence](docs/m14-verification.md).
+
 ## Workflow roadmap — not implemented
 
 These are proposed capabilities, **not** installed commands, execution permissions or a promise of specific syntax. Each needs its own design review, implementation approval and acceptance evidence. Keep the existing commands usable throughout.
 
 | Milestone | Proposed scope | Required boundary |
 | --- | --- | --- |
-| M14 | Bounded continuous milestone execution | Preserve the serial default. Require explicit scope, cost limits and stop conditions for any continuation policy. |
 | M15 | Dependency-aware parallel work | Only independently owned work in isolated upstream worktrees, at most two active children. Require integrated verification. |
 | M16 | Launch convenience, compatibility, recovery and release hardening | Keep managed execution opt-in. Test upgrades and rollback on disposable systems before offering a new launch mode. |
 

@@ -37,6 +37,7 @@ Approved for the Pi Setup roadmap. Approval of the design is distinct from permi
 | D26 | Separate checking existing work from implementing it. | `/pi-verify` is a local test gate, not a model verdict. `/pi-review` verifies the whole supported change before review and again after approval. Neither can dispatch a Worker, apply fixes, advance an execution checkpoint or turn a past result into permission. |
 | D27 | Keep audit findings temporary and revision attempts durable. | Verify citations and review the proposed findings. Only selected findings from the latest same-session audit can enter a separately authorized revision. Use one single-use M4 task ID per HEAD to prevent another audit, selection, branch alias or restart from granting a new correction budget. |
 | D28 | Select a reviewed standalone test profile explicitly. | Bind consent and review to one tool and command. Never infer a profile from files, fall back to another language or reinterpret historical Node approvals. Extending a durable workflow requires separate design for its stored verification contract. |
+| D29 | Authorize one bounded serial sequence, not a persistent queue. | Require the exact next task IDs, a hard attempt ceiling and a reported child-token threshold. Reserve the remaining shared corrections at every task boundary. Meter verified completions before any further dispatch; never describe reported usage as a provider billing cap. Hold one project claim and preserve v1 receipts, not restart authority. |
 
 ## Risks to validate before expanding scope
 

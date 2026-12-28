@@ -108,6 +108,7 @@ Open the [knowledge and skills index](knowledge/README.md) when needed. It links
 | Address selected findings from that assessment | `/pi-revise <audit-id> <numbers>` in the same session, with separate approval. |
 | Enforce tests and independent review for one task | `/pi-implement <task-id> <requirements>` in the opt-in session below. |
 | Execute the next approved task in an ordered plan | `/pi-milestone <milestone-id> <next-task-id>` in the same kind of session. Resume only at a verified pause. |
+| Authorize a bounded sequence of tasks | [Continuous milestones](#bounded-continuation-m14): name 2–4 consecutive tasks and set both limits. |
 | Continue one task at a verified pause | `/pi-resume <milestone-id>`. Check the proposed next task before confirming. |
 
 All ten `/pi-` commands above come from one opt-in extension. Only `/pi-implement`, `/pi-milestone`, `/pi-resume` and `/pi-revise` can start an implementation Worker. `/pi-verify` and `/pi-review` also run tests, but never attempt fixes. None authorizes publication. The [remaining roadmap entries](MILESTONES.md#workflow-roadmap--not-implemented) are not available.
@@ -182,6 +183,19 @@ Make `/milestones/import.report.json` a Git ignore rule before starting. The rep
 3. On **approved**, inspect `milestones/import.report.json`. It maps tasks to paths, dependencies, checks, verdicts and revisions. The last fresh review and checks cover all tasks together. The report alone is not proof of completion. Later integration or edits require new verification.
 
 **Blocked or interrupted?** Preserve the working tree and private records. Never replay an uncertain writer, delete a claim or change IDs to reset the budget. Only a verified task boundary is resumable. See [M5 input limits, recovery and verification](docs/m5-verification.md).
+
+## Bounded continuation (M14)
+
+By default `/pi-milestone` and `/pi-resume` still run just one task. To authorize **both** tasks in the [import example](#managed-milestones-m5) with one confirmation, use this **instead of** starting `parse` separately:
+
+```text
+/pi-milestone import --continuous parse,cli --max-attempts 4 --max-tokens 200000
+```
+
+- Name exactly the next 2–4 committed tasks in order. Start clean or from a verified pause. Check the whole plan, files, costs and stop conditions. Each task still runs serially with its own checks and cumulative independent review. The project stays claimed between tasks.
+- Four attempts allow at most four Workers, four Reviewers and eight full Node checks. This includes the two corrections shared across the whole milestone. Before starting a task the host must have room for its initial attempt **and all remaining corrections**. In this example `--max-attempts 3` would pause after `parse` even if it passed immediately.
+- `--max-tokens` stops **new child launches** after the selected total of reported child tokens is reached. It is **not a billing cap**. One running child can overshoot; provider pricing, parent notifications and other charges are outside that total. Do not use this mode if a hard spending ceiling is required.
+- A verified pause needs new approval to continue. Running out of tokens mid-task can leave blocked work, not a resumable pause. No automatic restart, staging, commit or publication. See [limits, recovery and evidence](docs/m14-verification.md).
 
 ## Status, resume and help (M10)
 
@@ -327,4 +341,4 @@ node --input-type=module -e 'import {checkCiSuite} from "./workflows/gates.mjs";
 
 Each group has the same strict TAP checks and 120-second deadline. A failed, skipped, empty or interrupted group blocks the job. Only CI uses groups: managed workflows still require the entire project suite in one run within 120 seconds.
 
-See [M3 verification](docs/m3-verification.md) for resource precedence tests, [M5 verification](docs/m5-verification.md) for the separate offline smokes, [M6 verification](docs/m6-verification.md) for initialization and sync isolation, [M7 evidence](docs/m7-verification.md) for the cross-platform matrix and upgrade smoke, [M11 verification](docs/m11-verification.md) for standalone checks and independent review, [M12 verification](docs/m12-verification.md) for project audits and scoped revisions, and [M13 verification](docs/m13-verification.md) for language profiles.
+See [M3 verification](docs/m3-verification.md) for resource precedence tests, [M5 verification](docs/m5-verification.md) for the separate offline smokes, [M6 verification](docs/m6-verification.md) for initialization and sync isolation, [M7 evidence](docs/m7-verification.md) for the cross-platform matrix and upgrade smoke, [M11 verification](docs/m11-verification.md) for standalone checks and independent review, [M12 verification](docs/m12-verification.md) for project audits and scoped revisions, [M13 verification](docs/m13-verification.md) for language profiles, and [M14 verification](docs/m14-verification.md) for bounded continuation.

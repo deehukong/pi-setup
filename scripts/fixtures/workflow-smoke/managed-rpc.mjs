@@ -4,7 +4,7 @@ import {once} from 'node:events';
 import {createInterface} from 'node:readline';
 
 export async function runManagedRpc({pi, extension, project, env, task, revision, approved, id='managed-smoke',
-  releaseLateWorker, releaseParentWrite, forbiddenDiagnostic, milestone, resume=false}) {
+  releaseLateWorker, releaseParentWrite, forbiddenDiagnostic, milestone, resume=false, continuous}) {
   const child = spawn(process.execPath, [pi, '--mode', 'rpc', '-e', extension], {
     cwd:project, env, stdio:['pipe', 'pipe', 'pipe'], timeout:90000
   });
@@ -20,14 +20,18 @@ export async function runManagedRpc({pi, extension, project, env, task, revision
       const entry = JSON.parse(line);
       if (entry.type === 'extension_ui_request' && entry.method === 'confirm') {
         assert(!prompt, 'Duplicate confirmation');
-        assert.equal(entry.title, milestone ? 'Approve managed milestone?' : 'Approve managed implementation?');
+        assert.equal(entry.title, continuous ? 'Approve continuous milestone?' : milestone ? 'Approve managed milestone?' : 'Approve managed implementation?');
         if (resume) assert.match(entry.message,/resume/i);
-        const scope = milestone ? [`Milestone: ${id}. Run only task: ${task}.`, JSON.stringify(milestone.plan),
+        const scope = continuous ? continuous.scope : milestone ? [`Milestone: ${id}. Run only task: ${task}.`, JSON.stringify(milestone.plan),
           milestone.planDigest, `Shared corrections remaining: ${milestone.remaining} of 2`, `milestones/${id}.report.json`]
           : [`Task ID: ${id}`, task];
-        for (const text of [...scope, project, revision,
+        const disclosure = continuous ? ['node --test --test-reporter=tap'] : [
           'node --test --test-reporter=tap (before review and after approval; up to 2 correction rounds)', 'model charges',
-          'The Reviewer and its model provider receive changed text and paths', 'may retain this context']) {
+          'The Reviewer and its model provider receive changed text and paths', 'may retain this context'];
+        if (continuous) for (const detail of [/charges/i,/retain/i,/correction/i,/reviewer/i,/overshoot|exceed/i,/token/i]) {
+          assert.match(entry.message,detail);
+        }
+        for (const text of [...scope, project, revision,...disclosure]) {
           assert(entry.message.includes(text), `Confirmation omitted ${text}`);
         }
         prompt = entry;
@@ -37,7 +41,7 @@ export async function runManagedRpc({pi, extension, project, env, task, revision
         if (releaseParentWrite && entry.message === 'Fixture: command returned; unrelated start did not settle the native wake') {
           assert.match(terminal ?? '',/^Managed implementation approved:/);
           releaseParentWrite();
-        } else if (/^Managed (implementation|milestone) (approved|paused|blocked):/.test(entry.message)) {
+        } else if ((continuous ? /^Continuous milestone (approved|paused|blocked):/ : /^Managed (implementation|milestone) (approved|paused|blocked):/).test(entry.message)) {
           if (!releaseLateWorker) {
             terminal = entry.message;
             if (!releaseParentWrite) child.stdin.end();
@@ -67,7 +71,7 @@ export async function runManagedRpc({pi, extension, project, env, task, revision
       releaseParentWrite?.();
     }
   });
-  const message = resume ? `/pi-resume ${id}` : `/${milestone ? 'pi-milestone' : 'pi-implement'} ${id} ${task}`;
+  const message = continuous?.message ?? (resume ? `/pi-resume ${id}` : `/${milestone ? 'pi-milestone' : 'pi-implement'} ${id} ${task}`);
   send({id:'managed', type:'prompt', message});
   const [code, signal] = await result;
   assert(!forbiddenDiagnostic || ![stderr,...notices].some(text=>text.includes(forbiddenDiagnostic)),

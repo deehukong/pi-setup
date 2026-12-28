@@ -82,6 +82,83 @@ test('verifiedChild rejects reuse, model substitution, contract drift and unprov
   }
 });
 
+function terminalUsageEvidence() {
+  const facts = terminalEvidence();
+  const usage = {input:1000, output:220, cacheRead:0, cacheWrite:0, cost:0, turns:2};
+  const {value} = facts.status.workflow;
+  // Pi 1.12.0 / pi-subagents 0.91.0 return a native result row without a
+  // run ID inside the awaited value. The completion row does have a run ID.
+  value.results = [{index:0, agent:value.agent, exitCode:0, usage:{...usage}}];
+  facts.completion.results[0].usage = {...usage};
+  return facts;
+}
+
+function measureUsage(facts) {
+  return verifiedChild({...facts, measureUsage:true});
+}
+
+test('verifiedChild measures only correlated native result usage when requested', () => {
+  const facts = terminalUsageEvidence();
+  const {value} = facts.status.workflow;
+  assert.equal(verifiedChild(facts), value);
+  assert.equal(Object.hasOwn(value, 'reportedTokens'), false);
+  assert.deepEqual(measureUsage(facts), {...value, reportedTokens:1220});
+  assert.equal(Object.hasOwn(value, 'reportedTokens'), false);
+
+  Object.assign(value.results[0].usage, {cacheRead:30, cacheWrite:10, cost:0.1});
+  Object.assign(facts.completion.results[0].usage, {cacheRead:30, cacheWrite:10});
+  assert.equal(measureUsage(facts).reportedTokens, 1260);
+  Object.assign(value.results[0].usage, {input:Number.MAX_SAFE_INTEGER, output:0, cacheRead:0, cacheWrite:0});
+  Object.assign(facts.completion.results[0].usage, {input:Number.MAX_SAFE_INTEGER, output:0, cacheRead:0, cacheWrite:0});
+  assert.equal(measureUsage(facts).reportedTokens, Number.MAX_SAFE_INTEGER);
+});
+
+test('verifiedChild leaves reportedTokens unavailable for missing, invalid or mismatched usage', async t => {
+  for (const [name, corrupt] of [
+    ['missing verified value result', (_status, _completion, value) => { delete value.results; }],
+    ['ambiguous value result inventory', (status, _completion, value) => { value.results.push(status); }],
+    ['non-array value result inventory', (status, _completion, value) => { value.results = {0:status, length:1}; }],
+    ['wrong value result agent', status => { status.agent = 'worker'; }],
+    ['wrong value result index', status => { status.index = 1; }],
+    ['nonzero value result exit code', status => { status.exitCode = 1; }],
+    ['foreign value result run ID', status => { status.runId = randomUUID(); }],
+    ['missing status usage', status => { delete status.usage; }],
+    ['missing completion usage', (_status, completion) => { delete completion.usage; }],
+    ['missing cache count', status => { delete status.usage.cacheRead; }],
+    ['malformed usage object', status => { status.usage = []; }],
+    ['string token counts', (status, completion) => { status.usage.input = completion.usage.input = '1000'; }],
+    ['fractional token counts', (status, completion) => { status.usage.input = completion.usage.input = 0.5; }],
+    ['negative token counts', (status, completion) => { status.usage.cacheWrite = completion.usage.cacheWrite = -1; }],
+    ['unsafe token counts', (status, completion) => { status.usage.input = completion.usage.input = Number.MAX_SAFE_INTEGER + 1; }],
+    ['infinite token counts', (status, completion) => { status.usage.input = completion.usage.input = Infinity; }],
+    ['unsafe sum', (status, completion) => { status.usage.input = completion.usage.input = Number.MAX_SAFE_INTEGER; }],
+    ['zero turns', (status, completion) => { status.usage.turns = completion.usage.turns = 0; }],
+    ['unsafe turns', (status, completion) => { status.usage.turns = completion.usage.turns = Number.MAX_SAFE_INTEGER + 1; }],
+    ['zero total', (status, completion) => {
+      for (const usage of [status.usage, completion.usage]) Object.assign(usage, {input:0, output:0});
+    }],
+    ['same sum but different components', (_status, completion) => { completion.usage.input--; completion.usage.output++; }],
+    ['matching tokens but different turns', (_status, completion) => { completion.usage.turns++; }]
+  ]) await t.test(name, () => {
+    const facts = terminalUsageEvidence();
+    const {value} = facts.status.workflow;
+    facts.completion.workflow.value = structuredClone(value);
+    facts.status.totalTokens = {input:1000, output:220, total:1220};
+    corrupt(value.results[0], facts.completion.results[0], value);
+    assert.deepEqual(measureUsage(facts), {...value, reportedTokens:undefined});
+    assert.equal(verifiedChild(facts), value);
+  });
+});
+
+test('verifiedChild still requires correlated completion and terminal proof when measuring usage', () => {
+  const mismatched = terminalUsageEvidence();
+  mismatched.completion.results[0].runId = randomUUID();
+  assert.throws(() => measureUsage(mismatched), /reused workflow child/);
+  const uncertain = terminalUsageEvidence();
+  uncertain.proof.state = 'unknown';
+  assert.throws(() => measureUsage(uncertain), /process-terminal proof/);
+});
+
 test('verifiedChild requires exactly one clean closure for the designated runner ID', async t => {
   const unrelatedId = '00000000-0000-0000-0000-000000000001';
   const facts = terminalEvidence();

@@ -11,7 +11,7 @@ import {readLocal, targetDirectory} from '../lib/transactions.mjs';
 import {audit, auditSpec, revise} from '../workflows/audit.mjs';
 import {digest} from '../workflows/gates.mjs';
 import {ChildNotDispatchedError, childSpec, implement} from '../workflows/implementation.mjs';
-import {milestone, resumeMilestone} from '../workflows/milestone.mjs';
+import {continuousMilestone, milestone, resumeMilestone} from '../workflows/milestone.mjs';
 import {milestoneId} from '../workflows/milestone-plan.mjs';
 import {maxCorrections} from '../workflows/milestone-state.mjs';
 import {plan, plannerSpec} from '../workflows/planning.mjs';
@@ -34,6 +34,12 @@ const stageMs = 15 * 60 * 1000;
 const dialogMs = 120000;
 const sessionRequired = 'Use an idle, persisted Pi session at the trusted canonical Git project root';
 const standaloneProfileOption = '[--profile node|python|go]';
+const continuousMilestoneUsage = '/pi-milestone <id> --continuous <id1,id2[,id3[,id4]]> --max-attempts <A> --max-tokens <T>';
+const continuousMilestoneBlockedReasons = new Set([
+  'checkpoint_unavailable', 'child_evidence_uncertain', 'child_not_dispatched', 'corrections_exhausted', 'interrupted',
+  'invalid_evidence_or_drift', 'out_of_scope', 'report_publication_failed', 'required_output_missing', 'review_not_approved',
+  'worker_not_completed'
+]);
 const managedHelp = [
   'Managed help: Opt in with pi -e /absolute/path/to/pi-setup/extensions/implementation.ts.',
   `${sessionRequired} (TUI or RPC). Dedicate it to this work and close other writers.`,
@@ -42,6 +48,7 @@ const managedHelp = [
   '/pi-plan <goal> — Confirm a read-only Planner and independent Reviewer. Saving the exact reviewed draft requires separate consent and never starts execution.',
   '/pi-implement <task-id> <requirements> — Confirm a standalone task. Its ID is single-use; standalone tasks cannot be resumed.',
   '/pi-milestone <milestone-id> <next-task-id> — Confirm one task from a committed plan. Start clean with the report ignored and absent.',
+  `${continuousMilestoneUsage} — Separately confirm the exact next 2–4 tasks and limits for this invocation only. The reported-token limit is not a spend cap.`,
   '/pi-resume <milestone-id> — Confirm the next task at a verified pause. Keep prior changes unstaged and uncommitted; use the same checkout, agent directory and remaining correction budget.',
   `/pi-verify ${standaloneProfileOption} — Confirm one fixed check (Node by default). No model calls.`,
   `/pi-review ${standaloneProfileOption} [focus] — Confirm checks (Node by default) and one independent read-only review of existing changes. No fixes, retries or implementation approval.`,
@@ -177,9 +184,11 @@ async function preflight(apis: APIs, pi: ExtensionAPI, ctx: ExtensionContext, sp
   return {definitionDigest:agent.definitionDigest, launchContractDigest, model:{provider:selected.provider, model:selected.id}, selection:model, thinking};
 }
 
-async function launchStage({apis, pi, ctx, spec, approved, signal, completionEvent, trackDispatch, assertSession, notifyChildFailure = true}: {
+async function launchStage({apis, pi, ctx, spec, approved, signal, completionEvent, trackDispatch, assertSession, verifyDispatch,
+  notifyChildFailure = true}: {
   apis:APIs, pi:ExtensionAPI, ctx:ExtensionContext, spec:Spec, approved:RoleApproval, signal:AbortSignal,
-  completionEvent:string, trackDispatch:(requestId:string, runId?:string) => void, assertSession?:() => void, notifyChildFailure?:boolean
+  completionEvent:string, trackDispatch:(requestId:string, runId?:string) => void, assertSession?:() => void,
+  verifyDispatch?:() => void, notifyChildFailure?:boolean
 }) {
   let runId: string | undefined;
   let mayHaveSent = false;
@@ -221,6 +230,7 @@ async function launchStage({apis, pi, ctx, spec, approved, signal, completionEve
     const launch = await workflowRpc(pi, 'spawn', {workflow:name, cwd, agentScope:'user', async:true,
       mission:false, options:{timeoutMs:stageMs, artifactDir:'temp'}}, {signal, requestId, beforeEmit:() => {
       assertSession?.();
+      verifyDispatch?.();
       trackDispatch(requestId);
       // Even emit() throwing does not prove none of its listeners saw the RPC.
       mayHaveSent = true;
@@ -257,7 +267,7 @@ async function launchStage({apis, pi, ctx, spec, approved, signal, completionEve
     signal.throwIfAborted();
     const childProof = readWorkflowArtifact(value.asyncDir, value.runId, 'process-terminal.json');
     const verified = verifiedChild({status, completion, receipt, proof:targeted.data.details.workflowTerminalProof, child, childProof, spec,
-      launchContractDigest:current.launchContractDigest, model:current.model});
+      launchContractDigest:current.launchContractDigest, model:current.model, measureUsage:verifyDispatch !== undefined});
     signal.throwIfAborted();
     trackDispatch(requestId, runId);
     return verified;
@@ -385,6 +395,18 @@ function requireManagedSession(ctx:ExtensionContext) {
     ctx.sessionManager.getSessionFile(), sessionRequired);
 }
 
+function continuousMilestoneArgs(args:string) {
+  if (/[^ -~]/.test(args)) return;
+  const match = /^(\S+) --continuous (\S+) --max-attempts ([1-6]) --max-tokens ([1-9][0-9]{0,7})$/.exec(args);
+  if (!match) return;
+  const [, id, taskList, attempts, tokens] = match;
+  const taskIds = taskList.split(',');
+  const maxTokens = Number(tokens);
+  if (!milestoneId(id) || taskIds.length < 2 || taskIds.length > 4 || !taskIds.every(milestoneId) ||
+      new Set(taskIds).size !== taskIds.length || maxTokens > 10000000) return;
+  return {id, taskIds, maxAttempts:Number(attempts), maxTokens};
+}
+
 export default function implementationExtension(pi: ExtensionAPI) {
   let lifetime = new AbortController();
   let latestAudit:SessionAudit | undefined;
@@ -490,10 +512,11 @@ export default function implementationExtension(pi: ExtensionAPI) {
       try { approved.set(spec.agent, await preflight(apis, pi, ctx, spec)); }
       finally { cap.dispose(); }
     }
-    return (spec:Spec) => {
+    return (spec:Spec, verifyDispatch?:() => void) => {
       const approval = approved.get(spec.agent);
       requireEvidence(approval, 'Managed child was not approved');
-      return launchStage({apis, pi, ctx, spec, approved:approval!, signal, completionEvent, trackDispatch, assertSession, notifyChildFailure});
+      return launchStage({apis, pi, ctx, spec, approved:approval!, signal, completionEvent, trackDispatch, assertSession,
+        verifyDispatch, notifyChildFailure});
     };
   }
 
@@ -711,38 +734,87 @@ export default function implementationExtension(pi: ExtensionAPI) {
   async function execute(args:string, ctx:ExtensionContext, mode:'implementation'|'milestone'|'planning'|'resume') {
     const resume = mode === 'resume';
     const name = resume ? 'milestone' : mode;
-    const label = `Managed ${name}`;
+    const continuous = mode === 'milestone' ? continuousMilestoneArgs(args) : undefined;
+    const label = continuous ? 'Continuous milestone' : `Managed ${name}`;
     const blocked = managedBlock();
     if (blocked) { ctx.ui.notify(`${label} blocked: ${blocked}`, 'error'); return; }
     busy = true;
     const {signal} = lifetime;
+    let declinedContinuous = false;
     try {
+      const input = args.trim();
+      const match = /^([a-z0-9][a-z0-9_-]{0,63})\s+([\s\S]+)$/.exec(input);
+      if (mode === 'milestone') {
+        requireEvidence(continuous || (match && milestoneId(match[2])),
+          `Usage: ${args.includes('--continuous') ? continuousMilestoneUsage : '/pi-milestone <milestone-id> <next-task-id>'}`);
+      }
       requireEvidence(ctx.hasUI && (ctx.mode === 'tui' || ctx.mode === 'rpc'),
         `${mode === 'planning' || resume ? label : 'Managed implementation'} requires an interactive confirmation`);
       requireManagedSession(ctx);
-      const input = args.trim();
-      const match = /^([a-z0-9][a-z0-9_-]{0,63})\s+([\s\S]+)$/.exec(input);
       if (mode === 'planning') {
         requireEvidence(input && Buffer.byteLength(input) <= 4000 && !/[\p{C}\p{Zl}\p{Zp}]/u.test(args),
           'Usage: /pi-plan <single-line goal, max 4000 UTF-8 bytes>');
       } else if (resume) {
         requireEvidence(milestoneId(input), 'Usage: /pi-resume <milestone-id>');
-      } else if (mode === 'milestone') {
-        requireEvidence(match && milestoneId(match[2]), 'Usage: /pi-milestone <milestone-id> <next-task-id>');
-      } else {
+      } else if (mode === 'implementation') {
         requireEvidence(match && match[2].length <= 4000 && !/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(match[2]),
           'Usage: /pi-implement <task-id> <requirements, max 4000 characters>');
       }
       const id = resume ? input : match?.[1];
       const task = match?.[2];
       const cwd = ctx.cwd;
-      const assertSession = mode === 'planning' || resume ? sessionGuard(ctx, signal,
-        `${resume ? 'Milestone' : 'Planning'} session or project root changed`) : undefined;
+      const assertSession = mode === 'planning' || resume || continuous ? sessionGuard(ctx, signal,
+        `${mode === 'planning' ? 'Planning' : 'Milestone'} session or project root changed`) : undefined;
       const agentDir = targetDirectory(getAgentDir());
       const roles:Role[] = mode === 'planning' ? ['planner', 'reviewer'] : ['worker', 'reviewer'];
       const specs = roles.map(role => (role === 'planner' ? plannerSpec('preflight', input) :
-        childSpec(role, 'preflight', resume ? 'Resume a verified paused milestone' : mode === 'planning' ? input : task)) as Spec);
-      const launch = await prepareLauncher({ctx, agentDir, signal, specs, assertSession});
+        childSpec(role, 'preflight', resume ? 'Resume a verified paused milestone' : continuous ? 'Run the approved milestone range' :
+          mode === 'planning' ? input : task)) as Spec);
+      const launch = await prepareLauncher({ctx, agentDir, signal, specs, assertSession, notifyChildFailure:continuous ? false : undefined});
+      if (continuous) {
+        requireEvidence(assertSession, 'Continuous milestone requires a session guard');
+        assertSession();
+        const result = await continuousMilestone({...continuous, cwd, agentDir, signal, assertSession,
+          launch:(spec:Spec, verifyDispatch:() => void) => {
+            if (typeof verifyDispatch !== 'function') throw new ChildNotDispatchedError();
+            return launch(spec, verifyDispatch);
+          },
+          confirm:async facts => {
+            assertSession();
+            const {maxAttempts, maxTokens, plan, taskId, taskIds} = facts;
+            const done = plan.tasks.findIndex((task:{id:string}) => task.id === taskId);
+            const preview = [
+              `Milestone: ${facts.id}. Authorized tasks: ${taskIds.join(',')}. First task: ${taskId}.`,
+              `Directory: ${planningDisplay(JSON.stringify(facts.cwd))}`, `Revision: ${facts.revision}`,
+              `Plan: milestones/${facts.id}.json. Plan digest: ${facts.planDigest}.`,
+              facts.checkpoint === null ? 'Checkpoint: clean committed baseline.' : `Checkpoint: ${facts.checkpoint} (verified pause).`,
+              `Progress: ${done} of ${plan.tasks.length} tasks approved before this invocation. Execution is serial and limited to the exact tasks listed above. A fresh Reviewer checks cumulative changes through each task.`,
+              `Max attempts: ${maxAttempts}`, `Reported token limit: ${maxTokens}`, `Remaining corrections: ${maxCorrections - facts.corrections}`,
+              `Before each task there must be room for its initial attempt and all remaining shared corrections. Every attempt intent counts, without refunds. At most ${maxAttempts} Workers, ${maxAttempts} Reviewers, and ${2 * maxAttempts} full Node checks may run.`,
+              'Checks: node --test --test-reporter=tap (before review and after approval; 120 seconds per check). Child stages have a 15-minute deadline. The Worker can edit the working tree and tests run with your privileges; this is not a sandbox.',
+              'The token limit counts only verified reported child input, output, cache-read and cache-write tokens. No further child launches at or above the limit; an in-flight child may overshoot. This is not a financial or provider cap and does not cover parent notifications, tests, other costs or unknown usage.',
+              `Children and native parent notifications can incur model charges. Pi, pi-subagents and model providers may receive and retain requirements, project context, changed text and paths. The Reviewer receives up to ${facts.maxReviewBytes} bytes of change evidence. Do not proceed if requirements or changes contain secrets.`,
+              `Only full milestone approval creates milestones/${facts.id}.report.json; the destination must already be ignored and absent.`,
+              'The run stops when the authorized range ends, the remaining attempt budget cannot cover the next task, the token limit is reached, or evidence blocks progress (including unavailable usage). Only a verified task boundary can be resumed, with a new explicit request and fresh consent. No automatic restart, implementation beyond this range, staging, commits or publication.',
+              `Full committed plan (criteria, dependencies and exact owned paths):\n${planningDisplay(JSON.stringify(plan, null, 2))}`
+            ].join('\n\n');
+            const confirmed = await confirmWithPreview(ctx, signal, 'Approve continuous milestone?', preview, 'Run only the listed milestone tasks');
+            assertSession();
+            declinedContinuous = confirmed !== true;
+            return confirmed === true;
+          }});
+        const blocked = result.phase === 'blocked';
+        if (!blocked) assertSession();
+        const reason = result.reason;
+        const detail = [`Completed: ${result.completed.join(',') || 'none'}`, `Attempts: ${result.attempts}`,
+          `Reported tokens: ${result.tokens}`, `Stop: ${result.stop}`, `Remaining corrections: ${maxCorrections - result.corrections}`,
+          blocked && result.stop === 'blocked' && typeof reason === 'string' && continuousMilestoneBlockedReasons.has(reason) ?
+            `Reason: ${reason}` : undefined,
+          blocked ? 'Earlier completions may no longer match the working tree. Preserve changes, private records and claims.' : undefined,
+          result.phase === 'approved' && result.report ? `Report: milestones/${continuous.id}.report.json` : undefined].filter(Boolean).join('; ');
+        ctx.ui.notify(`${label} ${result.phase}: ${detail}`, blocked ? 'warning' : 'info');
+        return;
+      }
       if (mode === 'planning' && assertSession) {
         const result = await plan({cwd, agentDir, goal:input, signal, launch, assertSession,
           confirm: facts => {
@@ -830,8 +902,10 @@ export default function implementationExtension(pi: ExtensionAPI) {
           `${label} blocked: ${id} (${result.reason})`, result.phase === 'approved' ? 'info' : 'warning');
       }
     } catch (error) {
-      const detail = mode === 'planning' ? displayDiagnostic(error, 'Invalid planning input or evidence') :
-        resume ? displayDiagnostic(error, 'Invalid managed milestone input or evidence') : diagnostic(error,'Invalid managed input or evidence');
+      const detail = continuous ? (declinedContinuous ? 'Approval was not given. No tasks ran.' :
+        'Cannot safely admit or complete this request. Preserve changes, private records and claims.') :
+        mode === 'planning' ? displayDiagnostic(error, 'Invalid planning input or evidence') :
+          resume ? displayDiagnostic(error, 'Invalid managed milestone input or evidence') : diagnostic(error,'Invalid managed input or evidence');
       ctx.ui.notify(`${label} blocked: ${detail}`, 'error');
     } finally {
       busy = false;
@@ -839,7 +913,7 @@ export default function implementationExtension(pi: ExtensionAPI) {
   }
   pi.registerCommand('pi-implement', {description:'Confirm and run one managed implementation task',
     handler:(args,ctx) => execute(args,ctx,'implementation')});
-  pi.registerCommand('pi-milestone', {description:'Confirm the next serial task in a committed milestone plan',
+  pi.registerCommand('pi-milestone', {description:'Confirm the next serial task or an explicit bounded range in a committed milestone plan',
     handler:(args,ctx) => execute(args,ctx,'milestone')});
   pi.registerCommand('pi-plan', {description:'Draft and independently review a milestone plan without executing it',
     handler:(args,ctx) => execute(args,ctx,'planning')});

@@ -15,7 +15,7 @@ const gateReport = 'Synthetic gate review report\n\n```acceptance-report\n' + JS
 
 // OpenAI-compatible SSE, but only on loopback. Record only tool names and
 // fixture observations, not request bodies, prompts, or headers.
-export async function startMockProvider({managed = false, milestone = false, beforeReview = () => {}, planReply, scenarioReply} = {}) {
+export async function startMockProvider({managed = false, milestone = false, reportUsage, beforeReview = () => {}, planReply, scenarioReply} = {}) {
   const typedReply = scenarioReply ?? planReply;
   const requests = [];
   let reviews = 0;
@@ -142,6 +142,7 @@ export async function startMockProvider({managed = false, milestone = false, bef
       res.writeHead(200, {'content-type':'text/event-stream'});
       const send = (update, finish_reason) => res.write('data: ' + JSON.stringify({
         id:'fixture', object:'chat.completion.chunk', created:1, model,
+        ...(reportUsage?.() && finish_reason ? {usage:{prompt_tokens:500,completion_tokens:110,total_tokens:610}} : {}),
         choices:[{index:0, delta:update, finish_reason}]
       }) + '\n\n');
       send({role:'assistant', ...delta}, null);

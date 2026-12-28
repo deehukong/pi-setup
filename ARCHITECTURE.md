@@ -91,7 +91,7 @@ The explicit `-e` entrypoint registers a single-use named workflow per child sta
 
 ### M5 serial milestone boundary
 
-The same opt-in extension registers `/pi-milestone`. It verifies a committed ordered plan and runs only the next explicitly named and confirmed task. There is no queue, automatic continuation, parallel writer or new delegation runtime. M4 and M5 share the native launcher, session guards, project claim and executable attempt. M5 adds exact file ownership checks before tests and cumulative requirements for the fresh Reviewer. Changes integrate in the same checkout, without a merge. The final approval covers the combined working tree.
+The same opt-in extension registers `/pi-milestone`. By default it verifies a committed ordered plan and runs only the next explicitly named and confirmed task. M14 adds a separately authorized sequence. Neither mode has a background queue, parallel writer or new delegation runtime. M4 and M5 share the native launcher, session guards, project claim and executable attempt. M5 adds exact file ownership checks before tests and cumulative requirements for the fresh Reviewer. Changes integrate in the same checkout, without a merge. The final approval covers the combined working tree.
 
 Each attempt has a private intent record before Worker dispatch. A linked sequence of receipts and a separate tip preserve evidence and the two-correction budget across verified task boundaries. An unresolved dispatch is not resumable. The project owns its manifest and final ignored acceptance matrix; the private records bind the report digest. See [M5 evidence and limitations](docs/m5-verification.md).
 
@@ -132,6 +132,12 @@ A revision requires an explicit selection and a new human decision after seeing 
 `/pi-verify` and `/pi-review` can select exactly one reviewed profile per invocation. The host resolves it before consent, rechecks the tool identity at workflow boundaries and uses the same selection for the Reviewer evidence and both review gates. A profile is not a project-supplied script or an arbitrary command option. Every supported language needs its own interpretation of process exits, test results, empty runs, skips and interruption. Missing or ambiguous evidence blocks the workflow.
 
 The original Node gate remains the default. The CI-only grouped pass is not a selectable profile. M4, M5, M9, M10 resume and M12 retain their Node contracts; their journals and reports have no profile field to migrate. See [M13 evidence](docs/m13-verification.md).
+
+### M14 bounded continuation
+
+`/pi-milestone … --continuous` gives the M5 executor an invocation-local list of authorized task IDs and two limits. The extension checks the session and native launch contract and obtains one decision on the entire scope. Under one exclusive claim the executor advances only from a verified task boundary. It rebuilds the Worker scope, cumulative review and attempt-local feedback for each task. Earlier edits, child identities, the plan, Git identity, receipt chain and spent corrections remain binding.
+
+An intent spends one attempt. A settled native child supplies reported usage for the next admission decision, not a price guarantee. Each new dispatch still uses one pinned, fresh, correlated child. The [stop policy](docs/m14-verification.md) cannot restart uncertain work. No batch field enters the M5 v1 history or final report; neither history nor a status query carries permission into another invocation.
 
 ## Knowledge lifecycle
 
