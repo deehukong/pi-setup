@@ -73,12 +73,23 @@ jobs:
               --cache "$PI_SETUP_SCRATCH/cache" --no-save --ignore-scripts --no-audit --no-fund \
               "@earendil-works/pi-coding-agent@$pi" "pi-subagents@$subagents"
           done
+      - name: Set up Go for the upstream smoke
+        if: matrix.lane == 'upstream'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.12'
+          cache: false
       - name: Isolated offline bootstrap, upgrade, rollback and loopback workflows
         if: matrix.lane == 'upstream'
         shell: bash
         run: |
           set -euo pipefail
           umask 022
+          go_version=$(GOTOOLCHAIN=local GOENV=off go env GOVERSION)
+          if [[ "$go_version" != go1.26.12 ]]; then
+            printf 'Expected go1.26.12, got %s\n' "$go_version" >&2
+            exit 1
+          fi
           cache="$PI_SETUP_SCRATCH/cache"
           node scripts/smoke.mjs "$cache"
           node scripts/upgrade-smoke.mjs "$cache"

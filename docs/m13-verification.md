@@ -59,6 +59,14 @@ git diff --check HEAD
 
 The upstream CI lane exercises all three profiles through real Pi 1.12.0 processes, pi-subagents 0.91.0, disposable Git checkouts and a synthetic loopback provider. The mixed-language fixture records which suite actually ran. It checks malformed selectors, missing tools, declined confirmation, ordinary failures, rejected skips, profile-specific Reviewer prompts and final checks. Separate disposable projects prove that a killed Python runner and a killed Go test executable leave the project claimed. The permission pager is simulated; live inference and a physical terminal are not tested.
 
+## Hosted CI correction
+
+The [initial hosted M13 run](https://github.com/deehukong/pi-setup/actions/runs/52356923683) at `b8e65ec` passed six of eight jobs. Both `macos-15` upstream jobs failed with `go: command not found` (exit 127) at the Go version log, before the profile smoke ran.
+
+Both Ubuntu and macOS upstream jobs now use the commit-pinned `actions/setup-go` v7.1.0 with exact Go `1.26.12` and action caching disabled. Setup can download the toolchain before offline verification; it does not change the private npm cache or replace the existing Python and Go version logs. To reproduce the hosted Go selection locally, provision that release separately and confirm `GOTOOLCHAIN=local GOENV=off go env GOVERSION` prints exactly `go1.26.12` before running the smoke commands above. CI fails on a missing tool or a version mismatch rather than relying on the runner image or letting Go select a different toolchain.
+
+This pin applies only to the upstream CI lane, not to synthetic jobs, bootstrap, or operator profile selection. It does not change the smoke tests or their isolation. The failed run does not establish that the corrected hosted matrix passes.
+
 ## Local evidence
 
 | Environment | Node 22.19.0 | Node 24.24.0 |
