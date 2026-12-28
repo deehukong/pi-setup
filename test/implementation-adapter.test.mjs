@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {EventEmitter} from 'node:events';
+import {mkdirSync,mkdtempSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
-import {correlateWorkflow, verifiedChild, workflowRpc} from '../extensions/workflow-rpc.mjs';
+import {correlateWorkflow, readWorkflowArtifact, verifiedChild, workflowRpc} from '../extensions/workflow-rpc.mjs';
 
 function terminalEvidence() {
   const runId = randomUUID();
@@ -139,6 +141,57 @@ test('verifiedChild rejects malformed and ambiguous process inventories', async 
     data.proof.children[0] = structuredClone(data.childProof);
     assert.throws(() => verifiedChild(data), /process-terminal proof/);
   });
+});
+
+test('readWorkflowArtifact rejects duplicate decoded member names in all three native artifacts',async t=>{
+  const home = realpathSync.native(mkdtempSync(join(tmpdir(),'workflow JSON ')));
+  t.after(()=>rmSync(home,{recursive:true,force:true}));
+  const facts = terminalEvidence();
+  const id = facts.status.runId;
+  const dir = join(home,id);
+  mkdirSync(dir);
+  for (const [file,data,key,bad] of [
+    ['status.json',facts.status,'requestedContext','"fork"'],
+    ['workflow-receipt.json',facts.receipt,'inventoryComplete','false'],
+    ['process-terminal.json',facts.proof,'exitCode','1']
+  ]) await t.test(file,async sub=>{
+    const path = join(dir,file);
+    const read = text=>{
+      writeFileSync(path,text);
+      return readWorkflowArtifact(dir,id,file);
+    };
+    data.extra = [{text:'literal {"x":1,"x":2} and \\ and [brackets]'}, {text:'repeated key in a distinct object'}];
+    const valid = '\r\n '+JSON.stringify(data,null,2)+'\t\n';
+    assert.deepEqual(read(valid),data);
+    const quoted = JSON.stringify(key);
+    const escaped = `"\\u${key.charCodeAt(0).toString(16).padStart(4,'0')}${key.slice(1)}"`;
+    for (const [name,transform] of [
+      ['contradictory',text=>text.replace(`${quoted}:`,`${quoted}:${bad}, ${quoted}:`)],
+      ['identical',text=>text.replace(new RegExp(`(${quoted}: [^\\n,]+)`),'$1, $1')],
+      ['escape equivalent',text=>text.replace(`${quoted}:`,`${escaped}\t:${bad}, ${quoted}:`)],
+      ['nested astral key',text=>text.replace('"extra":', '"extra":{"😀":0,"\\ud83d\\ude00":0}, "detail":')],
+      ['syntax error with private text',text=>text+'private-synthetic-fragment']
+    ]) await sub.test(name,()=>{
+      const malformed = transform(valid);
+      assert.notEqual(malformed,valid);
+      assert.throws(()=>read(malformed),{message:'Invalid workflow artifact JSON'});
+    });
+  });
+});
+
+test('readWorkflowArtifact accepts a near-limit JSON string and catches duplicates after it',t=>{
+  const home = realpathSync.native(mkdtempSync(join(tmpdir(),'workflow large JSON ')));
+  t.after(()=>rmSync(home,{recursive:true,force:true}));
+  const id = randomUUID(), dir = join(home,id);
+  mkdirSync(dir);
+  const path = join(dir,'status.json');
+  const tail = '","nested":[{"value":1,"\\u0076alue":2}]}';
+  const prefix = '{"padding":"';
+  const payload = 'x'.repeat(16*1024*1024-prefix.length-tail.length);
+  writeFileSync(path,prefix+payload+'"}');
+  assert.equal(readWorkflowArtifact(dir,id,'status.json').padding.length,payload.length);
+  writeFileSync(path,prefix+payload+tail);
+  assert.throws(()=>readWorkflowArtifact(dir,id,'status.json'),{message:'Invalid workflow artifact JSON'});
 });
 
 test('workflowRpc removes its reply listener on invalid reply and abort', async () => {

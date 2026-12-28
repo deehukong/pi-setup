@@ -93,6 +93,17 @@ These documents belong to the project immediately. Customize them there. Repeati
 
 Open the [knowledge and skills index](knowledge/README.md) when needed. It links existing practices and skills, not project records. Propose sanitized additions privately and obtain explicit human approval of the exact text before inclusion. Neither bootstrap nor initialization collects project content or session history.
 
+## Choosing a development workflow
+
+| Need | Use today |
+| --- | --- |
+| Propose a plan | Ask Pi to delegate to the read-only Planner. Review the proposal yourself; it is not an executable milestone. |
+| Follow project-specific instructions and tests | `/implement` or `/milestone` in ordinary Pi. These are prompts. |
+| Enforce tests and independent review for one task | `/pi-implement <task-id> <requirements>` in the opt-in session below. |
+| Execute the next approved task in an ordered plan | `/pi-milestone <milestone-id> <next-task-id>` in the same kind of session. Resume only at a verified pause. |
+
+Only the last two commands are managed. `/pi-plan`, `/pi-status`, `/pi-audit` and the other [roadmap entries](MILESTONES.md#workflow-roadmap--not-implemented) are not installed commands. The two managed commands share the Worker → tests → independent review → final tests sequence. Neither calls the other or gives permission to publish.
+
 ## Managed implementation (M4)
 
 **Do not rely on results from checkpoint `3f4afd7`.** It can accept malformed test diagnostics or duplicate runner closures. The [remediation](docs/m4-verification.md#post-checkpoint-remediation) requires strictly framed successful Node test records and exactly one closure for the designated runner. Reverify earlier results on the corrected code.
@@ -111,7 +122,14 @@ pi -e /absolute/path/to/pi-setup/extensions/implementation.ts
 
 Review the proposed task, directory, revision, tests and disclosure notice before confirming. A task ID is single-use per project in this installation (1–64 lowercase letters, digits, `_` or `-`, starting with a letter or digit). Start with a reviewed working tree and close other writers. After tests pass, the fresh built-in Reviewer receives bounded host-generated evidence of the supported effective changes against HEAD, including existing staged/unstaged changes and nonignored new files. Unsupported or oversized change evidence blocks the run rather than truncating it. The command tests again after approval and allows two correction rounds total. It never automatically stages, commits, pushes or deploys. Any later change needs new verification.
 
-**Blocked?** Keep the diff. An uncertain dispatch leaves an `active` claim and blocks parent tool calls and additional managed requests in the dedicated session. Close that session and reconcile native lifecycle evidence with the operator, including the private task record under `<target>/pi-setup/implementation/`. Do not delete the claim, reuse an ID, or start another writer to work around it. M4 does not automatically resume interrupted tasks. See [verification, supported inputs and recovery](docs/m4-verification.md).
+**Before starting:** use a normal Git index. An intent-to-add entry (`git add -N`) is unsupported, even for an empty file. Resolve it deliberately outside the run; do not stage unrelated work to satisfy a check. Stay on the same branch or detached HEAD and leave index entries and flags unchanged. See the [M8 audit and compatibility notes](docs/m8-verification.md).
+
+**Blocked?** Keep the diff. M4 does not automatically resume interrupted tasks.
+
+- An interrupted check leaves the project claimed. This includes a deadline, a signal killing the coordinator, a test-file signal reported by Node, or stopping the check for excessive output. Inspect test processes as well as the task record.
+- An uncertain child dispatch also blocks parent tool calls and additional managed requests in the dedicated session. Close that session and reconcile native lifecycle evidence with the operator.
+
+Keep the private records under `<target>/pi-setup/implementation/`. Do not delete the `active` claim, reuse an ID or start another writer to work around it. See [recovery guidance](docs/m8-verification.md#what-to-do-if-blocked) and [supported inputs](docs/m4-verification.md).
 
 ## Managed milestones (M5)
 
@@ -185,4 +203,4 @@ node apply-tiers.mjs --agent-dir "$HOME/.pi/agent" --apply
 
 ## Tests
 
-Run `npm test` for isolated synthetic cases. See [M3 verification](docs/m3-verification.md) for resource precedence tests, [M5 verification](docs/m5-verification.md) for the separate offline smokes [M6 verification](docs/m6-verification.md) for initialization and sync isolation, and [M7 evidence](docs/m7-verification.md) for the cross-platform matrix and upgrade smoke.
+Run `npm test` for isolated synthetic cases. See [M3 verification](docs/m3-verification.md) for resource precedence tests, [M5 verification](docs/m5-verification.md) for the separate offline smokes, [M6 verification](docs/m6-verification.md) for initialization and sync isolation, and [M7 evidence](docs/m7-verification.md) for the cross-platform matrix and upgrade smoke.

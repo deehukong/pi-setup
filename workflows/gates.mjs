@@ -2,7 +2,9 @@
 import {spawn,spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {lstatSync, readFileSync, realpathSync} from 'node:fs';
+import {constants as osConstants} from 'node:os';
 import {join} from 'node:path';
+import {StringDecoder} from 'node:string_decoder';
 
 const maxBuffer = 8 * 1024 * 1024;
 export const maxReviewBytes = 32 * 1024;
@@ -88,6 +90,24 @@ function workingFile(path) {
   }
 }
 
+function rejectIntentToAdd(cwd,head,staged,emptyBlob) {
+  // Git uses the empty blob as the index placeholder for intent-to-add. Raw
+  // records distinguish modification from deletion even for a tracked path.
+  for (const {oid} of staged.values()) {
+    if (oid!==emptyBlob) continue;
+    const cached = visibility => gitBytes(cwd,'diff','--cached','--raw','--no-abbrev','--no-renames','--no-ext-diff',
+      '--no-textconv','-z',visibility,head,'--');
+    if (!cached('--ita-visible-in-index').equals(cached('--ita-invisible-in-index'))) {
+      throw new Error('Unsupported intent-to-add index entry');
+    }
+    return;
+  }
+}
+
+export function sameGitIdentity(a,b) {
+  return a.head===b.head && a.headRef===b.headRef && a.index===b.index && a.indexFlags===b.indexFlags;
+}
+
 // Use one raw-byte walk for the fingerprint and optional review text. HEAD,
 // index, and effective working files are distinct, even behind Git flags or filters.
 export function revision(cwd,{review=false,inventory=false}={}) {
@@ -100,13 +120,14 @@ export function revision(cwd,{review=false,inventory=false}={}) {
   const index = git(cwd,'ls-files','--stage','-z');
   const base = entries(git(cwd,'ls-tree','-rz','--full-tree',head),/^(100(?:644|755)) blob ([a-f0-9]+)\t([\s\S]+)$/,head.length);
   const staged = entries(index,/^(100(?:644|755)) ([a-f0-9]+) 0\t([\s\S]+)$/,head.length);
+  const blobId = bytes => createHash(head.length===40?'sha1':'sha256').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+  rejectIntentToAdd(cwd,head,staged,blobId(Buffer.alloc(0)));
+  const headRef = digest(git(cwd,'rev-parse','--symbolic-full-name','HEAD'));
+  const indexFlags = digest(git(cwd,'ls-files','-v','-z'));
   const paths = [...new Set([...base.keys(),...staged.keys(),...records(git(cwd,'ls-files','-z','--others','--exclude-standard'))])].sort();
   const hash = createHash('sha256').update(JSON.stringify([cwd,head,index]));
-  const blobId = bytes => createHash(head.length===40?'sha1':'sha256').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
   const rows = [];
   const files = inventory ? new Map() : undefined;
-  const headRef = inventory ? digest(git(cwd,'rev-parse','--symbolic-full-name','HEAD')) : undefined;
-  const indexFlags = inventory ? digest(git(cwd,'ls-files','-v','-z')) : undefined;
   let reviewBytes = 2; // JSON array delimiters
   for (const name of paths) {
     if (name.split('/').some(part=>!part || part==='.' || part==='..')) throw new Error('Unsupported review path');
@@ -133,22 +154,122 @@ export function revision(cwd,{review=false,inventory=false}={}) {
     if (reviewBytes>maxReviewBytes) throw new Error('Review evidence is too large');
     rows.push(line);
   }
-  return {head,index:digest(index),revision:hash.digest('hex'),...(review?{changes:`[${rows.join(',')}]`}:{}),
-    ...(inventory?{files,headRef,indexFlags}:{})};
+  return {head,index:digest(index),revision:hash.digest('hex'),headRef,indexFlags,
+    ...(review?{changes:`[${rows.join(',')}]`}:{}),...(inventory?{files}:{})};
 }
+
+const failureTypes = /^failureType: '(?:testCodeFailure|subtestsFailed|hookFailed|callbackAndPromisePresent|cancelledByParent|testAborted|parentAlreadyFinished|testTimeoutFailure|expectedFailure|uncaughtException|unhandledRejection)'$/;
+const interruptedTap = '# Interrupted while running:';
+const tapResultLine = /^(ok|not ok) ([1-9]\d*)(?: - ([^\r\n]+))?$/;
+// Node escapes literal hashes in labels; unescaped hashes introduce TAP directives.
+const hasTapDirective = name => name && /(?:^|[^\\])(?:\\\\)*#/.test(name);
+const tapSummary = /\n1\.\.(\d+)\n# tests (\d+)\n# suites (\d+)\n# pass (\d+)\n# fail (\d+)\n# cancelled (\d+)\n# skipped (\d+)\n# todo (\d+)\n# duration_ms ((?:0|[1-9]\d*)(?:\.\d+)?)\n?(?![\s\S])/;
+
+function tapFailureEnd(lines,i,indent,kind,invalid) {
+  const detail = () => lines[i]?.startsWith(indent) ? lines[i].slice(indent.length) : '';
+  if (detail().startsWith('location:')) {
+    const location = detail();
+    if (!/^location: (?:'.*'|".*"|`.*`|\|-)$/.test(location)) invalid();
+    i++;
+    if (location==='location: |-') {
+      if (!detail().startsWith('  ')) invalid();
+      while (detail().startsWith('  ')) i++;
+    }
+  }
+  const failureType = detail();
+  if (!failureTypes.test(failureType)) invalid();
+  const firstField = i+1;
+  const fields = new Set();
+  let nullExit = false, signalled = false;
+  for (i++;lines[i]!==`${indent}...`;i++) {
+    const line = detail();
+    // Native assertion values, error text and stacks may span indented lines.
+    if (line.startsWith('  ') && fields.size) continue;
+    const field = /^(exitCode|signal|error|code|name|expected|actual|operator|stack):(?: |$)/.exec(line)?.[1];
+    if (!field || fields.has(field)) invalid();
+    fields.add(field);
+    if (field==='exitCode') {
+      const status = /^exitCode: (~|[1-9]\d{0,2})$/.exec(line)?.[1];
+      if (!status || Number(status)>255) invalid();
+      nullExit = status==='~';
+    }
+    if (field==='signal' && line!=='signal: ~') {
+      const name = /^signal: '(SIG[A-Z0-9]+)'$/.exec(line)?.[1];
+      if (!name || !Object.hasOwn(osConstants.signals,name)) invalid();
+      signalled = true;
+    }
+  }
+  if (!fields.has('error') || nullExit!==signalled) invalid();
+  // Only the native test-file wrapper reports a real subprocess signal.
+  // Match its top-level envelope, not signal-like text in assertion detail.
+  if (signalled && (indent!=='  ' || kind!=='test' || !/^failureType: '(testCodeFailure|subtestsFailed)'$/.test(failureType) ||
+      i!==firstField+4 || lines[firstField]!=='  exitCode: ~' || !lines[firstField+1].startsWith("  signal: '") ||
+      lines[firstField+2]!=="  error: 'test failed'" || lines[firstField+3]!=="  code: 'ERR_TEST_FAILURE'")) invalid();
+  return {end:i,signalled};
+}
+
+function tapDiagnostic(lines,i,indent,failed,invalid) {
+  if (lines[i]!==`${indent}---`) invalid();
+  const durationLine = lines[++i];
+  if (!durationLine?.startsWith(indent)) invalid();
+  const duration = /^duration_ms: ((?:0|[1-9]\d*)(?:\.\d+)?)$/.exec(durationLine.slice(indent.length))?.[1];
+  if (!Number.isFinite(Number(duration))) invalid();
+  const typeLine = lines[++i];
+  if (!typeLine?.startsWith(indent)) invalid();
+  const kind = /^type: '(test|suite)'$/.exec(typeLine.slice(indent.length))?.[1];
+  if (!kind) invalid();
+  i++;
+  if (failed) return {kind,...tapFailureEnd(lines,i,indent,kind,invalid)};
+  if (lines[i]!==`${indent}...`) invalid();
+  return {kind,end:i,signalled:false};
+}
+
+// Look for native interruptions while the coordinator's group can still be
+// stopped. Reuse the diagnostic parser and join partial lines only once.
+function tapInterruptionStream() {
+  const decoder = new StringDecoder('utf8');
+  let partial = [], diagnostic, signalField = false;
+  return chunk=>{
+    const text = decoder.write(chunk);
+    let start = 0;
+    for (let end; (end=text.indexOf('\n',start))!==-1; start=end+1) {
+      partial.push(text.slice(start,end));
+      const line = partial.join('');
+      partial = [];
+      if (line.startsWith(interruptedTap)) return true;
+      if (diagnostic && line.startsWith('  ')) {
+        diagnostic.push(line);
+        signalField ||= line.startsWith("  signal: '");
+        if (line!=='  ...') continue;
+        if (signalField) {
+          try {
+            if (tapDiagnostic(diagnostic,0,'  ',true,invalidTap).signalled) return true;
+          } catch {} // Leave malformed diagnostics to the complete TAP check.
+        }
+      }
+      const result = tapResultLine.exec(line);
+      diagnostic = result?.[1]==='not ok' && !hasTapDirective(result[3]) ? [] : undefined;
+      signalField = false;
+    }
+    if (start<text.length) partial.push(text.slice(start));
+    return false;
+  };
+}
+
+function invalidTap() { throw new Error('Invalid Node TAP result or plan'); }
 
 // Validate the fixed Node reporter's record stream, not arbitrary TAP or YAML.
 // Each nesting has its own numbered results and plan. Count only reporter
 // diagnostics that classify each result as a test or suite.
 function tapResults(body,plan) {
-  const invalid = () => { throw new Error('Invalid Node TAP result or plan'); };
+  const invalid = invalidTap;
   const scope = () => ({count:0,planned:false,failed:false});
   const groups = [scope()];
   const lines = body.split('\n');
-  let suites = 0, passed = 0, failed = 0;
+  let suites = 0, passed = 0, failed = 0, signalled = false;
   for (let i=0;i<lines.length;i++) {
     const line = lines[i];
-    if (line.startsWith('# Interrupted while running:')) invalid();
+    if (line.startsWith(interruptedTap)) invalid();
     const [,indent,record] = /^( *)([\s\S]*)$/.exec(line);
     const level = indent.length/4;
     if (record.startsWith('#')) {
@@ -159,11 +280,9 @@ function tapResults(body,plan) {
       }
       continue;
     }
-    const result = /^(ok|not ok) ([1-9]\d*)(?: - ([^\r\n]+))?$/.exec(record);
+    const result = tapResultLine.exec(record);
     const nestedPlan = /^1\.\.([1-9]\d*)$/.exec(record);
-    // Node escapes literal hash characters in labels; any unescaped hash
-    // introduces unsupported TAP syntax (including SKIP/TODO, in any case).
-    if ((!result && !nestedPlan) || (result?.[3] && /(?:^|[^\\])(?:\\\\)*#/.test(result[3])) ||
+    if ((!result && !nestedPlan) || hasTapDirective(result?.[3]) ||
         !Number.isInteger(level) || level>groups.length) invalid();
     let childFailed = false;
     if (level===groups.length) {
@@ -184,46 +303,30 @@ function tapResults(body,plan) {
     const failedResult = result[1]==='not ok';
     if (result[2]!==String(++group.count) || (childFailed && !failedResult)) invalid();
     group.failed ||= failedResult;
-    const diagnostic = `${indent}  `;
-    if (lines[++i]!==`${diagnostic}---`) invalid();
-    // Node emits only duration_ms and type for an ok result, in that order.
-    // A not ok result can carry additional, user-controlled error detail.
-    if (!failedResult) {
-      const durationLine = lines[++i];
-      if (!durationLine?.startsWith(diagnostic)) invalid();
-      const duration = /^duration_ms: ((?:0|[1-9]\d*)(?:\.\d+)?)$/.exec(durationLine.slice(diagnostic.length))?.[1];
-      if (!Number.isFinite(Number(duration))) invalid();
-    }
-    let kind;
-    for (++i;i<lines.length && lines[i]!==`${diagnostic}...`;i++) {
-      if (!lines[i].startsWith(diagnostic)) invalid();
-      if (!lines[i].startsWith(`${diagnostic}type:`)) {
-        if (!failedResult) invalid();
-        continue;
-      }
-      if (kind) invalid();
-      kind = /^type: '(test|suite)'$/.exec(lines[i].slice(diagnostic.length))?.[1];
-      if (!kind) invalid();
-    }
-    if (i===lines.length || !kind) invalid();
+    const diagnostic = tapDiagnostic(lines,i+1,`${indent}  `,failedResult,invalid);
+    i = diagnostic.end;
+    signalled ||= diagnostic.signalled;
+    const {kind} = diagnostic;
     if (kind==='suite') suites++;
     else if (failedResult) failed++;
     else passed++;
   }
   if (groups.length!==1 || groups[0].count!==plan) invalid();
-  return {suites,passed,failed,failedRun:groups[0].failed};
+  return {suites,passed,failed,failedRun:groups[0].failed,signalled};
 }
 
 // Require the native TAP summary as well as an observed clean process exit.
 // A real failed assertion is correctable; absence of reliable evidence is not.
 export function testEvidence({error,status,signal,stdout}) {
   if (error || signal || ![0,1].includes(status) || typeof stdout!=='string') throw new Error('Test process did not settle');
-  const summary = /\n1\.\.(\d+)\n# tests (\d+)\n# suites (\d+)\n# pass (\d+)\n# fail (\d+)\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms ((?:0|[1-9]\d*)(?:\.\d+)?)\n?(?![\s\S])/.exec(stdout);
+  const summary = tapSummary.exec(stdout);
   const header = 'TAP version 13\n';
-  if (!summary || !stdout.startsWith(header)) throw new Error('Missing, skipped or interrupted test evidence');
+  if (!summary || !stdout.startsWith(header) || summary.slice(6,9).some(count=>count!=='0')) {
+    throw new Error('Missing, skipped or interrupted test evidence');
+  }
   const counts = summary.slice(1,6);
   const [plan,total,suites,passed,failed] = counts.map(Number);
-  const duration = Number(summary[6]);
+  const duration = Number(summary[9]);
   if (counts.some(text=>!/^(?:0|[1-9]\d*)$/.test(text) || !Number.isSafeInteger(Number(text))) ||
       !Number.isSafeInteger(total+suites) || total<1 || plan<1 || plan>total+suites ||
       total!==passed+failed || status!==Number(failed>0) || !Number.isFinite(duration) || duration>Number.MAX_SAFE_INTEGER) {
@@ -233,6 +336,7 @@ export function testEvidence({error,status,signal,stdout}) {
   if (results.suites!==suites || results.passed!==passed || results.failed!==failed || results.failedRun!==Boolean(status)) {
     throw new Error('TAP results disagree with the test summary');
   }
+  if (results.signalled) throw new CheckInterruptedError();
   return {total,passed,failed};
 }
 
@@ -241,8 +345,7 @@ export class CheckInterruptedError extends Error {
 }
 
 export async function check(cwd,signal) {
-  // Keep Pi responsive. On timeout/abort stop the whole test group, not just
-  // the coordinator, and wait for close before returning to the workflow.
+  // Keep Pi responsive and stop the detached test group on interruption.
   const deadline = AbortSignal.timeout(120000);
   const stop = signal ? AbortSignal.any([signal,deadline]) : deadline;
   if (stop.aborted) throw new CheckInterruptedError();
@@ -250,28 +353,63 @@ export async function check(cwd,signal) {
     cwd,detached:true,stdio:['ignore','pipe','ignore'],env:{...process.env,NODE_OPTIONS:'',NODE_TEST_CONTEXT:undefined}
   });
   const chunks = [];
-  let bytes = 0, error;
-  function terminate() {
-    error = new Error('Test interrupted or evidence too large');
-    if (child.pid) {
-      try { process.kill(-child.pid,'SIGKILL'); }
-      catch { child.kill('SIGKILL'); }
+  let bytes = 0, error, stdout, interrupted = false;
+  const output = () => stdout ??= Buffer.concat(chunks).toString('utf8');
+  const missingSummary = status => (status===0 || status===1) && !tapSummary.test(output());
+  const result = await new Promise(resolve=>{
+    const sawInterruption = tapInterruptionStream();
+    let cleanup, settled = false;
+    const finish = (status,signal) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(cleanup);
+      stop.removeEventListener('abort',interrupt);
+      resolve({status,signal});
+    };
+    function terminate(atExit=false) {
+      if (settled || cleanup) return;
+      // Target the detached group while the coordinator runs or at its exit,
+      // never retry later against a potentially reused group ID.
+      if (child.pid && (atExit || child.exitCode===null && child.signalCode===null)) {
+        try { process.kill(-child.pid,'SIGKILL'); }
+        catch (error) { if (error.code!=='ESRCH') interrupted = true; }
+      }
+      // Wait for close, but don't wait indefinitely on inherited pipes or
+      // infer settlement if the process group or its streams won't close.
+      cleanup = setTimeout(()=>{
+        interrupted = true;
+        child.stdout.destroy();
+        child.unref();
+        finish();
+      },1000);
     }
-  }
-  stop.addEventListener('abort',terminate,{once:true});
-  try {
-    const result = await new Promise(resolve=>{
-      child.on('error',err=>{error=err;});
-      child.stdout.on('error',terminate);
-      child.stdout.on('data',chunk=>{
-        if (error) return;
-        bytes+=chunk.length;
-        if (bytes>maxBuffer) terminate();
-        else chunks.push(chunk);
-      });
-      child.once('close',(status,signal)=>resolve({status,signal}));
+    function interrupt() {
+      if (settled) return;
+      interrupted = true;
+      terminate();
+    }
+    stop.addEventListener('abort',interrupt,{once:true});
+    child.on('error',err=>{error=err;});
+    child.stdout.on('error',err=>{ if (child.pid) interrupt(); else error = err; });
+    child.stdout.on('data',chunk=>{
+      if (error || interrupted) return;
+      bytes+=chunk.length;
+      if (bytes>maxBuffer || sawInterruption(chunk)) { interrupt(); return; }
+      stdout = undefined;
+      chunks.push(chunk);
     });
-    if (stop.aborted || result.signal && !error) throw new CheckInterruptedError();
-    return testEvidence({...result,error,stdout:Buffer.concat(chunks).toString('utf8')});
-  } finally { stop.removeEventListener('abort',terminate); }
+    // A descendant can hold a pipe open after the coordinator exits. Node can
+    // exit numerically on a handled signal, even without a TAP interruption
+    // marker. Clean up promptly, but let queued output finish before deciding
+    // whether the summary is missing.
+    child.once('exit',(status,signal)=>{
+      if (!cleanup && (signal || !error && missingSummary(status))) {
+        interrupted = Boolean(signal);
+        terminate(true);
+      }
+    });
+    child.once('close',finish);
+  });
+  if (interrupted || stop.aborted || !error && (result.signal || missingSummary(result.status))) throw new CheckInterruptedError();
+  return testEvidence({...result,error,stdout:output()});
 }

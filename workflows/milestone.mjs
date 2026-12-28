@@ -2,8 +2,9 @@
 // correlation remain the native adapter's responsibility, just as in M4.
 import {lstatSync,readdirSync,writeFileSync} from 'node:fs';
 import {dirname,isAbsolute,join} from 'node:path';
+import {DuplicateJsonMemberError,parseUniqueJson} from '../lib/json.mjs';
 import {readLocal} from '../lib/transactions.mjs';
-import {CheckInterruptedError,digest,ignoredPaths,maxReviewBytes,revision} from './gates.mjs';
+import {CheckInterruptedError,digest,ignoredPaths,maxReviewBytes,revision,sameGitIdentity} from './gates.mjs';
 import {ChildNotDispatchedError,UncertainChildEvidenceError,claimImplementationProject,dispatchImplementationChild,
   implementationAttempt,implementationProjectRoot} from './implementation.mjs';
 import {MilestoneCheckpointError,exactKeys,flushDirectory,maxCorrections,milestoneCheckpoint} from './milestone-state.mjs';
@@ -86,23 +87,10 @@ function projectFile(cwd,name,directories) {
 }
 
 function parseManifest(text) {
-  let value;
-  try { value = JSON.parse(text); } catch { throw new AdmissionError('Invalid milestone JSON'); }
-  // JSON.parse accepts duplicate member names. Reject ambiguous commitments,
-  // including keys that only coincide after decoding JSON escapes.
-  const objects = [];
-  for (const match of text.matchAll(/"(?:[^"\\]|\\[\s\S])*"|[{}\[\]]/g)) {
-    const [part] = match;
-    if (part==='{') objects.push(new Set());
-    else if (part==='[') objects.push(null);
-    else if (part==='}' || part===']') objects.pop();
-    else if (/^\s*:/.test(text.slice(match.index+part.length))) {
-      const key = JSON.parse(part), members = objects.at(-1);
-      admit(members && !members.has(key),'Duplicate milestone JSON member');
-      members.add(key);
-    }
+  try { return parseUniqueJson(text); }
+  catch (error) {
+    throw new AdmissionError(error instanceof DuplicateJsonMemberError ? 'Duplicate milestone JSON member' : 'Invalid milestone JSON');
   }
-  return value;
 }
 
 function loadPlan(cwd,id) {
@@ -139,8 +127,7 @@ function workspace(cwd,input,{review=false,published=false}={}) {
 }
 
 function requireSameTree(now,expected) {
-  admit(now.head===expected.head && now.headRef===expected.headRef && now.index===expected.index &&
-    now.indexFlags===expected.indexFlags,'Milestone HEAD or index changed');
+  admit(sameGitIdentity(now,expected),'Milestone HEAD or index changed');
   if (expected.revision) admit(now.revision===expected.revision,'Milestone revision changed');
 }
 

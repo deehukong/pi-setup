@@ -95,6 +95,14 @@ The same opt-in extension registers `/pi-milestone`. It verifies a committed ord
 
 Each attempt has a private intent record before Worker dispatch. A linked sequence of receipts and a separate tip preserve evidence and the two-correction budget across verified task boundaries. An unresolved dispatch is not resumable. The project owns its manifest and final ignored acceptance matrix; the private records bind the report digest. See [M5 evidence and limitations](docs/m5-verification.md).
 
+### M8 audit and expansion boundaries
+
+Keep the [two existing managed entry points](docs/m8-verification.md) opt-in. One host checks admission and confirmation, while upstream Pi and pi-subagents resolve roles, scope tools and run children. The shared implementation attempt owns verification and independent review. A standalone task consumes an ID once; a milestone uses its own validated chain and a single correction budget across tasks. Neither policy can resume an interrupted test by launching another writer.
+
+An observed Git baseline includes the HEAD commit, symbolic identity, staged entries and index flags in addition to raw working file evidence. Compare these at the same boundaries in both flows. A content fingerprint alone cannot distinguish a same-commit branch switch. Reject intent-to-add rather than trying to present it as a staged empty file. A malformed test result is not a correctable failure, and ambiguous native JSON cannot establish child settlement.
+
+The [future workflow commands](MILESTONES.md#workflow-roadmap--not-implemented) must reuse these boundaries rather than treating an AI-authored plan as consent or native process revival as project recovery. No new agent, automatic loader, verification profile or parallel execution path is part of M8.
+
 ## Knowledge lifecycle
 
 The [on-demand Markdown index](knowledge/README.md) links existing guidance and native skills. Capture reusable lessons as private proposals. Remove identifying project details, check for duplicates, document scope, alternatives, evidence and last verification, and require explicit human approval of the sanitized text. Never harvest sessions automatically.

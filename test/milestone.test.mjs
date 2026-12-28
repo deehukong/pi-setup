@@ -343,6 +343,34 @@ test('milestone preserves drifted user files, flags or HEAD on resume and accept
   assert.equal(f.approvals.length,2);
 });
 
+test('milestone refuses hidden intent-to-add for a committed empty path at admission and resume',async t=>{
+  const f = fixture(t);
+  f.write('empty','');
+  f.git('add','empty');
+  f.git('commit','-qm','tracked empty file');
+  const index = f.git('ls-files','--stage','-z');
+  const markIntent = () => {
+    f.git('rm','--cached','empty');
+    f.git('add','-N','empty');
+    assert.deepEqual(f.git('ls-files','--stage','-z'),index);
+  };
+  markIntent();
+  await assert.rejects(f.one(),/workspace evidence is unsafe/);
+  assert.equal(f.approvals.length,0);
+  only(f);
+  assert.equal(f.active(),false);
+  f.git('add','empty');
+  assert.equal((await f.one()).phase,'paused');
+  markIntent();
+  await assert.rejects(f.run('two'),/workspace evidence is unsafe/);
+  assert.equal(f.approvals.length,1);
+  only(f,'one:worker-1','one:reviewer-1');
+  assert.equal(f.active(),false);
+  f.git('add','empty');
+  const final = await f.run('two',spec=>{if (spec.agent==='worker') f.write('second.txt','verified output');});
+  assert.equal(final.phase,'approved');
+});
+
 test('milestone validates receipts against truncation, replay, shape and removed intent',async t=>{
   for (const fault of ['truncated','missing approval','missing scope','replayed','missing tip','changed counts',
     'duplicate child ids','duplicate contradictory verdict']) await t.test(fault,async sub=>{
@@ -479,6 +507,21 @@ test('milestone interruption during the fixed Node check leaves intent and claim
   assert.equal(f.records().at(-1).kind,'intent');
   only(f,'one:worker-1');
   await assert.rejects(f.run(),/already claimed/);
+});
+
+test('milestone retains interrupted intent for oversized Node stdout', {timeout:10000},async t=>{
+  const plan = planFixture();
+  plan.tasks[0].files=['unit.test.cjs'];
+  const f = fixture(t,plan);
+  const result = await f.run('one',()=>f.write('unit.test.cjs',
+    `console.log('o'.repeat(9*1024*1024)); setTimeout(()=>{},5000);`));
+  assert.equal(result.reason,'interrupted');
+  assert(f.active());
+  assert.equal(f.records().at(-1).kind,'intent');
+  assert.equal(result.corrections,0);
+  only(f,'one:worker-1');
+  await assert.rejects(f.run(),/already claimed/);
+  absent(f,f.report);
 });
 
 test('milestone shares M4 serialization even while a confirmed attempt is still running',async t=>{

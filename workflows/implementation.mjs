@@ -4,7 +4,7 @@ import {randomUUID} from 'node:crypto';
 import {lstatSync, mkdirSync, renameSync, unlinkSync, writeFileSync} from 'node:fs';
 import {dirname, join, sep} from 'node:path';
 import {readLocal, safeDirectory} from '../lib/transactions.mjs';
-import {check, digest, maxReviewBytes, revision} from './gates.mjs';
+import {CheckInterruptedError, check, digest, maxReviewBytes, revision, sameGitIdentity} from './gates.mjs';
 
 const worker = {status:{enum:['completed','blocked']}};
 const reviewer = {
@@ -147,13 +147,14 @@ export async function implementationAttempt({cwd,signal,attempt,stable,save,run,
 export async function implement({cwd,agentDir,id,task,confirm,launch,signal}) {
   requireFact(typeof id==='string' && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(id) &&
     typeof task==='string' && task.trim() && task.length<=4000,'Invalid task');
-  const {head,index,revision:startingRevision} = revision(cwd,{review:true});
+  const startingTree = revision(cwd,{review:true});
+  const {head,index,revision:startingRevision} = startingTree;
   const initial = {head,index,revision:startingRevision};
   requireFact(await confirm({cwd,id,task,revision:startingRevision,maxReviewBytes})===true,'Approval required');
   const stable = (expected,review=false) => {
-    requireFact(!signal?.aborted,'Interrupted');
+    if (signal?.aborted) throw new CheckInterruptedError();
     const now = revision(cwd,{review});
-    requireFact(now.head===head && now.index===index,'HEAD or index changed');
+    requireFact(sameGitIdentity(now,startingTree),'HEAD or index changed');
     if (expected) requireFact(now.revision===expected,'Stale revision');
     return now;
   };
@@ -178,6 +179,10 @@ export async function implement({cwd,agentDir,id,task,confirm,launch,signal}) {
     if (error instanceof UncertainChildEvidenceError) {
       log.save('blocked',{reason:'child_evidence_uncertain'});
       throw error;
+    }
+    if (signal?.aborted || error instanceof CheckInterruptedError) {
+      log.save('blocked',{reason:'interrupted'});
+      return log.state;
     }
     return blocked(error instanceof ChildNotDispatchedError?'child_not_dispatched':'invalid_evidence_or_drift');
   }

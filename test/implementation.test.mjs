@@ -1,15 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {execFileSync} from 'node:child_process';
+import childProcess,{execFileSync,spawnSync} from 'node:child_process';
+import {once} from 'node:events';
 import {chmodSync,existsSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {ChildNotDispatchedError,implement} from '../workflows/implementation.mjs';
-import {check,digest,maxReviewBytes,revision,testEvidence} from '../workflows/gates.mjs';
+import {CheckInterruptedError,check,digest,maxReviewBytes,revision,testEvidence} from '../workflows/gates.mjs';
 
 const green = `require('node:test')('real check',()=>{});`;
-const red = `require('node:test')('broken',()=>{throw Error('expected')});`;
+const red = `require('node:test')('broken',()=>require('node:assert/strict').equal('actual','expected'));`;
 function fixture(t) {
   const home = realpathSync.native(mkdtempSync(join(tmpdir(),'managed test ')));
   t.after(()=>rmSync(home,{force:true,recursive:true}));
@@ -41,7 +44,7 @@ function fixture(t) {
       step(spec,response,value);
       return response;
     },...extra});
-  return {cwd,write,calls,run,record,git};
+  return {cwd,write,calls,run,record,git,active:()=>existsSync(join(agentDir,'pi-setup','implementation',digest(cwd),'active'))};
 }
 
 test('approval binds new files, real tests and a fresh typed review; same task cannot replay',async t=>{
@@ -139,6 +142,72 @@ test('changes during confirmation invalidate consent',async t=>{
   assert.deepEqual(calls,[]);
 });
 
+for (const [identity,args] of [
+  ['same-commit branch',['symbolic-ref','HEAD','refs/heads/same-commit']],
+  ['detached HEAD',['update-ref','--no-deref','HEAD','HEAD']],
+  ['assume-unchanged',['update-index','--assume-unchanged','unit.test.cjs']],
+  ['skip-worktree',['update-index','--skip-worktree','unit.test.cjs']]
+]) for (const phase of ['consent','worker','reviewer','final']) {
+  test(`M4 refuses ${identity} drift during ${phase}`,async t=>{
+    const {cwd,git,write,run,calls} = fixture(t);
+    git('-C',cwd,'branch','same-commit');
+    const change = () => git('-C',cwd,...args);
+    if (phase==='consent') {
+      await assert.rejects(run(undefined,{confirm:()=>{change();return true;}}),/HEAD or index changed/);
+      assert.deepEqual(calls,[]);
+      return;
+    }
+    const result = await run(({agent})=>{
+      if (agent===phase) change();
+      if (agent==='worker' && phase==='final') write('unit.test.cjs',`require('node:test')('final identity drift',()=>{
+        const fs=require('node:fs');
+        if (fs.existsSync('../first-check')) {
+          require('node:child_process').execFileSync('git',${JSON.stringify(args)});
+          fs.writeFileSync('../changed-identity','1');
+        } else fs.writeFileSync('../first-check','1');
+      });`);
+    });
+    if (phase==='final') assert(existsSync(join(cwd,'../changed-identity')));
+    assert.equal(result.reason,'invalid_evidence_or_drift');
+    assert.deepEqual(calls,phase==='worker' ? ['worker-1'] : ['worker-1','reviewer-1']);
+  });
+}
+
+for (const [layout,content] of [['new',''],['tracked empty',''],['tracked nonempty','committed\n']]) {
+  test(`intent-to-add ${layout} is refused before M4 consent, unlike an ordinary staged empty file`,async t=>{
+    const {cwd,git,write,run,calls} = fixture(t);
+    const name = 'intent\npath.txt';
+    write(name,content);
+    if (layout!=='new') {
+      git('-C',cwd,'add','--',name);
+      git('-C',cwd,'commit','-qm','track path');
+      git('-C',cwd,'rm','--cached','--',name);
+    }
+    git('-C',cwd,'add','-N','--',name);
+    const index = git('-C',cwd,'ls-files','--stage','-z');
+    await assert.rejects(run(undefined,{confirm:()=>assert.fail('ITA reached consent')}),/intent-to-add/);
+    assert.deepEqual(calls,[]);
+    write(name,'');
+    git('-C',cwd,'add','--',name);
+    assert.deepEqual(git('-C',cwd,'ls-files','--stage','-z'),index);
+    assert.equal((await run()).phase,'approved');
+  });
+}
+
+test('M4 notices intent-to-add replacing a real staged empty entry during consent',async t=>{
+  const {cwd,git,write,run,calls} = fixture(t);
+  write('empty','');
+  git('-C',cwd,'add','empty');
+  const index = git('-C',cwd,'ls-files','--stage','-z');
+  await assert.rejects(run(undefined,{confirm:()=>{
+    git('-C',cwd,'rm','--cached','empty');
+    git('-C',cwd,'add','-N','empty');
+    assert.deepEqual(git('-C',cwd,'ls-files','--stage','-z'),index);
+    return true;
+  }}),/intent-to-add/);
+  assert.deepEqual(calls,[]);
+});
+
 test('a mutation by final tests invalidates the reviewed revision',async t=>{
   const {write,run} = fixture(t);
   const result = await run(({agent})=>{
@@ -147,17 +216,153 @@ test('a mutation by final tests invalidates the reviewed revision',async t=>{
   assert.equal(result.reason,'invalid_evidence_or_drift');
 });
 
-test('deadline during a real running test stops the group before review', {timeout:10000}, async t=>{
-  const {run,cwd,write,calls} = fixture(t);
-  const controller = new AbortController();
-  const marker = join(cwd,'../started');
-  const poll = setInterval(()=>{ if (existsSync(marker)) controller.abort(); },20);
-  t.after(()=>clearInterval(poll));
-  const result = await run(()=>write('unit.test.cjs',
-    `require('fs').writeFileSync('../started','1'); setTimeout(()=>{},5000);`),{signal:controller.signal});
-  assert(existsSync(marker));
+for (const phase of ['initial','final']) for (const cause of ['abort','deadline','SIGKILL','SIGTERM','stream error']) {
+  test(`M4 ${phase} test ${cause} stops the group and retains the interrupted claim`,{timeout:10000},async t=>{
+    const {cwd,run,record,write,calls,active} = fixture(t);
+    const controller = new AbortController();
+    let coordinator, deadline;
+    if (cause.startsWith('SIG') || cause==='stream error') {
+      const spawn = childProcess.spawn;
+      const wrapped = t.mock.method(childProcess,'spawn',(...args)=>{
+        const child = spawn(...args);
+        if (args[2]?.cwd===cwd) coordinator = child;
+        return child;
+      });
+      syncBuiltinESMExports();
+      t.after(()=>{ wrapped.mock.restore(); syncBuiltinESMExports(); });
+    }
+    if (cause==='deadline') {
+      const timeout = AbortSignal.timeout;
+      t.mock.method(AbortSignal,'timeout',ms=>{
+        if (ms!==120000) return timeout(ms);
+        deadline = new AbortController();
+        return deadline.signal;
+      });
+    }
+    const server = createServer();
+    server.listen(0,'127.0.0.1');
+    await once(server,'listening');
+    let socket;
+    t.after(()=>{ controller.abort(); socket?.destroy(); server.close(); });
+    const connected = once(server,'connection');
+    const pending = run(({agent})=>{
+      if (agent!=='worker') return;
+      write('unit.test.cjs',`const fs=require('node:fs');
+        if (${cause==='SIGTERM'}) process.on('SIGTERM',()=>{});
+        require('node:test')('wait inside test group',async()=>{
+          if (${phase==='final'} && !fs.existsSync('../first-check')) {
+            fs.writeFileSync('../first-check','1');return;
+          }
+          const socket=require('node:net').connect(${server.address().port},'127.0.0.1');
+          await new Promise((resolve,reject)=>{
+            const poll=setInterval(()=>{
+              if (!fs.existsSync('../continue')) return;
+              clearInterval(poll);
+              fs.writeFileSync('../survived','unexpected write');
+              socket.end();
+            },10);
+            socket.on('error',reject);
+            socket.on('close',()=>{clearInterval(poll);resolve();});
+          });
+        });`);
+    },{signal:controller.signal});
+    [socket] = await Promise.race([connected,pending.then(result=>assert.fail(`Test did not connect: ${result.reason}`))]);
+    const closed = once(socket,'close');
+    if (cause.startsWith('SIG')) assert(coordinator?.kill(cause));
+    else if (cause==='stream error') coordinator.stdout.destroy(new Error('synthetic stdout read failure'));
+    else (cause==='deadline' ? deadline : controller).abort();
+    const result = await pending;
+    // A runner left alive when the gate has returned can still write here.
+    writeFileSync(join(cwd,'../continue'),'1');
+    await closed;
+    assert.equal(existsSync(join(cwd,'../survived')),false);
+    assert.equal(result.phase,'blocked');
+    assert.equal(result.reason,'interrupted');
+    assert.deepEqual(result,record());
+    assert(active());
+    await assert.rejects(run(undefined,{id:'second-writer'}),/EEXIST/);
+    assert.deepEqual(calls,phase==='initial' ? ['worker-1'] : ['worker-1','reviewer-1']);
+  });
+}
+
+for (const phase of ['initial','final']) for (const [cause,trigger] of [
+  ['test-file signal',`process.kill(process.pid,'SIGKILL');`],
+  ['stdout overflow',`console.log('o'.repeat(9*1024*1024)); setTimeout(()=>{},5000);`]
+]) test(`M4 ${phase} ${cause} retains the claim without admitting a correction`,{timeout:10000},async t=>{
+  const {run,write,record,calls,active} = fixture(t);
+  const result = await run(({key})=>{
+    if (key==='worker-1') write('unit.test.cjs',`const fs=require('node:fs');
+      require('node:test')('real interruption',()=>{
+        if (${phase==='final'} && !fs.existsSync('../first-check')) {fs.writeFileSync('../first-check','1');return;}
+        ${trigger}
+      });`);
+    if (key==='worker-2') write('unit.test.cjs',green);
+  });
+  assert.deepEqual(calls,phase==='initial' ? ['worker-1'] : ['worker-1','reviewer-1']);
   assert.equal(result.phase,'blocked');
+  assert.equal(result.reason,'interrupted');
+  assert.deepEqual(record(),result);
+  assert.equal(result.attempt,1);
+  assert(active());
+  await assert.rejects(run(undefined,{id:'second-writer'}),/EEXIST/);
+});
+
+test('split native test-file signal stops a same-group process before it can write',{timeout:10000},async t=>{
+  const {cwd,write} = fixture(t);
+  const controller = new AbortController();
+  const server = createServer();
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  let socket;
+  t.after(()=>{ controller.abort(); socket?.destroy(); server.close(); });
+  const connected = once(server,'connection');
+  const spawn = childProcess.spawn;
+  const wrapped = t.mock.method(childProcess,'spawn',(...args)=>{
+    const child = spawn(...args);
+    if (args[2]?.cwd===cwd) {
+      const emit = child.stdout.emit;
+      t.mock.method(child.stdout,'emit',function(event,...values) {
+        if (event!=='data') return emit.call(this,event,...values);
+        for (let i=0;i<values[0].length;i++) emit.call(this,event,values[0].subarray(i,i+1));
+        return true;
+      });
+    }
+    return child;
+  });
+  syncBuiltinESMExports();
+  t.after(()=>{ wrapped.mock.restore(); syncBuiltinESMExports(); });
+  const canary = `const fs=require('node:fs');
+    const socket=require('node:net').connect(${server.address().port},'127.0.0.1');
+    socket.on('connect',()=>fs.writeFileSync('../armed','1'));
+    const poll=setInterval(()=>{
+      if (!fs.existsSync('../continue')) return;
+      clearInterval(poll);
+      fs.writeFileSync('../survived','unexpected write');
+      socket.end();
+    },10);
+    socket.on('close',()=>clearInterval(poll));`;
+  write('unit.test.cjs',`const fs=require('node:fs');
+    require('node:child_process').spawn(process.execPath,['-e',${JSON.stringify(canary)}],{stdio:'ignore'});
+    const poll=setInterval(()=>{
+      if (fs.existsSync('../armed')) process.kill(process.pid,'SIGKILL');
+    },10);`);
+  const pending = check(cwd,controller.signal).then(()=>null,error=>error);
+  [socket] = await Promise.race([connected,pending.then(()=>assert.fail('Test canary did not connect'))]);
+  const closed = once(socket,'close');
+  const result = await pending;
+  writeFileSync(join(cwd,'../continue'),'1');
+  await closed;
+  assert.equal(existsSync(join(cwd,'../survived')),false);
+  assert(result instanceof CheckInterruptedError);
+});
+
+test('a settled per-test timeout is invalid evidence, not a host interruption or correction',async t=>{
+  const {run,write,calls,active} = fixture(t);
+  const result = await run(()=>write('unit.test.cjs',`require('node:test')('per-test timeout',{timeout:10},
+    ()=>new Promise(resolve=>setTimeout(resolve,200)));`));
+  assert.equal(result.reason,'invalid_evidence_or_drift');
   assert.deepEqual(calls,['worker-1']);
+  assert.equal(active(),false);
 });
 
 test('restarting after a lost second correction cannot admit another writer', async t=>{
@@ -348,6 +553,103 @@ test('successful Node TAP diagnostics allow only a framed duration and type at e
       const stdout = `TAP version 13\n${body}${tapSummary({suites:Number(level>0 || type==='suite')})}`;
       assert.throws(()=>testEvidence({status:0,stdout}),/Invalid Node TAP result or plan/,`${type} at level ${level}`);
     }
+  });
+});
+
+test('native test-file TAP distinguishes an active signal from a normal nonzero exit',async t=>{
+  const {cwd,write} = fixture(t);
+  const capture = code=>{
+    write('unit.test.cjs',code);
+    const result = spawnSync(process.execPath,['--test','--test-reporter=tap'],{
+      cwd,encoding:'utf8',timeout:5000,env:{...process.env,NODE_TEST_CONTEXT:undefined,NODE_OPTIONS:''}
+    });
+    assert.equal(result.error,undefined);
+    assert.equal(result.signal,null);
+    assert.equal(result.status,1);
+    return result;
+  };
+  const exited = capture('process.exit(1);');
+  assert.match(exited.stdout,/^  exitCode: 1\n  signal: ~$/m);
+  const normalFailure = {total:1,passed:0,failed:1};
+  assert.deepEqual(testEvidence(exited),normalFailure);
+  assert.deepEqual(testEvidence({...exited,stdout:exited.stdout.replace('  signal: ~\n','')}),normalFailure);
+  const signalled = capture(`process.kill(process.pid,'SIGKILL');`);
+  assert.match(signalled.stdout,/^  exitCode: ~\n  signal: 'SIGKILL'$/m);
+  assert.throws(()=>testEvidence(signalled),CheckInterruptedError);
+  for (const [name,stdout] of [
+    ['status and active signal',signalled.stdout.replace('exitCode: ~','exitCode: 1')],
+    ['no status or signal',signalled.stdout.replace("signal: 'SIGKILL'",'signal: ~')],
+    ['null status without signal field',signalled.stdout.replace("  signal: 'SIGKILL'\n",'')],
+    ['bogus status',exited.stdout.replace('exitCode: 1','exitCode: bogus')],
+    ['unknown signal',signalled.stdout.replace("signal: 'SIGKILL'","signal: 'SIGBOGUS'")],
+    ['duplicate signal',signalled.stdout.replace("signal: 'SIGKILL'","signal: 'SIGKILL'\n  signal: ~")],
+    ['malformed duration header',signalled.stdout.replace('  duration_ms: ', '  not_duration_ms: ')]
+  ]) assert.throws(()=>testEvidence({...signalled,stdout}),/Invalid Node TAP result or plan/,name);
+});
+
+test('native failing TAP requires the ordered diagnostic header even inside nested test and suite failures',async t=>{
+  const {cwd,write} = fixture(t);
+  write('unit.test.cjs',`const {test,describe,it}=require('node:test');
+    const assert=require('node:assert/strict');
+    test('ordinary failure',()=>assert.equal('actual','expected'));
+    test('parent test',async t=>{await t.test('child test',()=>{
+      throw new Error("multiline context\\n  type: inside detail\\n  exitCode: ~\\n  signal: 'SIGKILL'\\n  not ok 1 literal");
+    });});
+    describe('parent suite',()=>it('child assertion',()=>assert.deepStrictEqual({msg:'a\\nb'},{msg:'c'})));`);
+  const {error,status,signal,stdout} = spawnSync(process.execPath,['--test','--test-reporter=tap'],{
+    cwd,encoding:'utf8',timeout:5000,env:{...process.env,NODE_TEST_CONTEXT:undefined,NODE_OPTIONS:''}
+  });
+  assert.equal(error,undefined);
+  assert.equal(signal,null);
+  assert.equal(status,1);
+  const counts = {total:4,passed:0,failed:4};
+  assert.deepEqual(testEvidence({status,stdout}),counts);
+  assert.deepEqual(testEvidence({status,stdout:stdout.replace(/^ +location:.*\n/gm,'')}),counts);
+  // Locate the native blocks by result and indentation, not test interleaving or timings.
+  for (const [name,transform] of [
+    ['missing duration',block=>block.replace(/^ +duration_ms:.*\n/m,'')],
+    ['non-finite duration',block=>block.replace(/duration_ms: .*/,`duration_ms: ${'9'.repeat(310)}`)],
+    ['negative duration',block=>block.replace(/duration_ms: .*/,'duration_ms: -1')],
+    ['malformed duration',block=>block.replace(/duration_ms: .*/,'duration_ms: NaN')],
+    ['missing type',block=>block.replace(/^ +type:.*\n/m,'')],
+    ['malformed type',block=>block.replace(/type: '(test|suite)'/,'type: unknown')],
+    ['reordered header',block=>block.replace(/( +duration_ms: .*\n)( +type: .*\n)/,'$2$1')],
+    ['missing failure type',block=>block.replace(/^ +failureType: .*\n/m,'')],
+    ['invalid failure type',block=>block.replace(/failureType: .*/,'failureType: bogus')],
+    ['missing error',block=>block.replace(/^( +)error:.*\n(?:\1  [^\n]*\n)*/m,'')],
+    ...['duration_ms: 1',"type: 'test'","failureType: 'testCodeFailure'","location: 'path:1:1'",
+      "error: 'extra'",'unexpected: value','1..99'].map(field=>[
+      `trailing ${field}`,block=>block.replace(/^( +)\.\.\.$/m,`$1${field}\n$1...`)
+    ])
+  ]) await t.test(name,()=>{
+    for (const label of ['ordinary failure','child test','parent test','child assertion','parent suite']) {
+      const pattern = new RegExp(`^( *)not ok \\d+ - ${label}\\n[\\s\\S]*?^\\1  \\.\\.\\.$`,'m');
+      const block = stdout.match(pattern)?.[0];
+      assert(block,`native diagnostic block for ${label}`);
+      const malformed = transform(block);
+      assert.notEqual(malformed,block);
+      assert.throws(()=>testEvidence({status,stdout:stdout.replace(block,()=>malformed)}),/Invalid Node TAP result or plan/,label);
+    }
+  });
+});
+
+test('malformed native failed TAP cannot authorize an M4 correction before or after review',async t=>{
+  for (const final of [false,true]) await t.test(final ? 'final' : 'initial',async sub=>{
+    const {write,run,calls,record,active} = fixture(sub);
+    const result = await run(({agent})=>{
+      if (agent!=='worker') return;
+      // A newline in an assertion object key reaches the native reporter as a
+      // duplicate top-level diagnostic field; the rest of the TAP is valid.
+      write('unit.test.cjs',`require('node:test')('malformed detail',()=>{
+        const fs=require('node:fs');
+        if (${final} && !fs.existsSync('../first-check')) {fs.writeFileSync('../first-check','1');return;}
+        require('node:assert/strict').deepStrictEqual({'item: true\\n  duration_ms':1},{});
+      });`);
+    });
+    assert.equal(result.reason,'invalid_evidence_or_drift');
+    assert.equal(record().attempt,1);
+    assert.equal(active(),false);
+    assert.deepEqual(calls,final ? ['worker-1','reviewer-1'] : ['worker-1']);
   });
 });
 

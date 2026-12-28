@@ -3,6 +3,7 @@ import {closeSync, constants, fstatSync, openSync, readFileSync, realpathSync} f
 import {tmpdir} from 'node:os';
 import {isAbsolute, join, sep} from 'node:path';
 import {isDeepStrictEqual as equal} from 'node:util';
+import {parseUniqueJson} from '../lib/json.mjs';
 
 export function requireEvidence(ok, label) {
   if (!ok) throw new Error(label);
@@ -49,7 +50,7 @@ export function readWorkflowArtifact(dir, id, file) {
     const info = fstatSync(fd);
     requireEvidence(info.isFile() && info.nlink === 1 && info.size <= 16 * 1024 * 1024, 'Invalid workflow artifact file');
     const text = readFileSync(fd, 'utf8');
-    try { return JSON.parse(text); }
+    try { return parseUniqueJson(text); }
     catch { throw new Error('Invalid workflow artifact JSON'); }
   } finally { closeSync(fd); }
 }

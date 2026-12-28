@@ -74,10 +74,13 @@ try {
     run(git, ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--quiet', '-m', 'Fixture'], project);
   } else {
     mkdirSync(join(npmRoot, 'scripts/fixtures/workflow-smoke'), {recursive:true});
-    mkdirSync(join(npmRoot, 'extensions'));
     copyFileSync(join(fixture, 'contract-extension.ts'), contractExtension);
     copyFileSync(join(fixture, 'finite-check.mjs'), join(project, 'finite-check.mjs'));
-    copyFileSync(resolve(import.meta.dirname, '../extensions/workflow-rpc.mjs'), join(npmRoot, 'extensions/workflow-rpc.mjs'));
+    for (const file of ['extensions/workflow-rpc.mjs', 'lib/json.mjs']) {
+      const target = join(npmRoot, file);
+      mkdirSync(dirname(target), {recursive:true});
+      copyFileSync(resolve(import.meta.dirname, '..', file), target);
+    }
   }
   provider = await startMockProvider({managed, milestone, beforeReview(reviewed, number) {
     assert.equal(readFileSync(env.WORKFLOW_SMOKE_TEST_LOG, 'utf8'), 'tested\n'.repeat(milestone ? [1,2,4][number-1] : 1));

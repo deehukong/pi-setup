@@ -1,6 +1,6 @@
 # Pi Setup delivery plan
 
-**M0–M2 are published. M2 remediation `fdea5af` supersedes the defective checkpoint `0433c6c`. M3 and M4 are committed locally. The [M4 fix](docs/m4-verification.md#post-checkpoint-remediation) `920361a` supersedes defective checkpoint `3f4afd7`. M5 `04b8f0a` is committed locally for serial Node tasks. M6 `b884ee1` is committed locally. M7 is implemented locally for the reviewed private runtime transition.** The first complete portable environment is the M0–M3 target. Approve work one milestone at a time. Do not use the live Pi installation as a test fixture.
+**M0–M7 are published through `978205d`.** The fixes `fdea5af` and [`920361a`](docs/m4-verification.md#post-checkpoint-remediation) supersede the defective checkpoints `0433c6c` and `3f4afd7` respectively. See [M8](#m8--audit-and-consolidate-managed-workflows) for additional findings on the published baseline. M9–M16 are a design direction only. Approve implementation one milestone at a time. Do not use the live Pi installation as a test fixture.
 
 ## M0 — Repository foundation
 
@@ -63,7 +63,28 @@ See [M6 verification and recovery](docs/m6-verification.md). The [index](knowled
 - [x] Verify compatibility checks, explicit upgrades, migrations and recovery on old and new version combinations. Reject unsupported combinations before mutation.
 - [x] Run automated checks on Linux and macOS with supported Node versions, synthetic providers and temporary homes. Publish recovery and release guidance. Never require personal credentials in CI.
 
-See [M7 evidence and scope](docs/m7-verification.md) and [release and recovery guidance](docs/releases.md). The local Linux and macOS matrix ran on arm64. Hosted Actions execution and publication are separate from these local results.
+See [M7 evidence and scope](docs/m7-verification.md) and [release and recovery guidance](docs/releases.md). The local Linux and macOS matrix ran on arm64. The subsequent [hosted matrix](https://github.com/deehukong/pi-setup/actions/runs/52187207690) passed all eight jobs on `978205d` (M7, not M8).
+
+## M8 — Audit and consolidate managed workflows
+
+- [x] Audit `/pi-implement` and `/pi-milestone` against the agreed transitions, pinned public APIs, advisory templates and recovery rules. Separate reproduced defects from policy limits.
+- [x] Close confirmed evidence and interruption gaps, share checks where their semantics match, and preserve existing command, permission and checkpoint boundaries.
+- [x] Record baseline and regression evidence, compatibility, operator guidance, limits and the independent baseline findings. See [M8 audit](docs/m8-verification.md).
+
+## Workflow roadmap — not implemented
+
+These are proposed capabilities, **not** installed commands, execution permissions or a promise of specific syntax. Each needs its own design review, implementation approval and acceptance evidence. Keep the existing commands usable throughout.
+
+| Milestone | Proposed scope | Required boundary |
+| --- | --- | --- |
+| M9 | `/pi-plan`: turn a goal into ordered tasks and a draft manifest | Use the read-only Planner; validate against the execution grammar. Preview edits and protect existing documents. Planning does not authorize writing, committing or executing. |
+| M10 | `/pi-status`, `/pi-resume`, `/pi-help`: inspect progress and continue eligible work | Read and redact existing evidence. Resume only via normal confirmation at a verified boundary; no new journal, claim clearing or replay of uncertain work. |
+| M11 | `/pi-verify`, `/pi-review`: standalone checks and independent review | Reuse the same fixed gate, fresh read-only Reviewer and revision checks. A standalone result is not implementation approval. |
+| M12 | `/pi-audit`, `/pi-revise`: assess project-wide gaps and correct selected findings | Audit read-only; separate verified findings from assumptions. Bind approved corrections to the observed revision and retain retry history. |
+| M13 | Additional language verification profiles | Select reviewed commands, not arbitrary shell text. Prove exit, output and interruption semantics per profile; missing tools must block. |
+| M14 | Bounded continuous milestone execution | Preserve the serial default. Require explicit scope, cost limits and stop conditions for any continuation policy. |
+| M15 | Dependency-aware parallel work | Only independently owned work in isolated upstream worktrees, at most two active children. Require integrated verification. |
+| M16 | Launch convenience, compatibility, recovery and release hardening | Keep managed execution opt-in. Test upgrades and rollback on disposable systems before offering a new launch mode. |
 
 ## Evidence for each milestone
 

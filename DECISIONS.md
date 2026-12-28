@@ -25,6 +25,14 @@ Approved for the Pi Setup roadmap. Approval of the design is distinct from permi
 | D19 | Minimal, provider-neutral global guidance. | Load detailed practices on demand. Respect project-specific rules. |
 | D20 | Deliver M0–M3 before workflow automation. | Prove the portable foundation first. See [milestones](MILESTONES.md). |
 
+## Managed workflow expansion
+
+| ID | Decision | Reason or boundary |
+| --- | --- | --- |
+| D21 | Share checks, not execution authority. | M4 and M5 use the same Git observations, Worker/test/Reviewer transition and native evidence reader. Keep single-use task IDs distinct from serial milestone receipts and their shared correction budget. No new scheduler or state format in M8. |
+| D22 | Reject ambiguous evidence before authorizing more work. | A changed Git reference or index flag, intent-to-add entry, malformed test diagnostic or duplicate JSON member cannot establish a trustworthy transition. Interrupted checks retain the project claim; only ordinary validated failures qualify for correction. |
+| D23 | Separate planning, inspection and execution. | [M9–M16](MILESTONES.md#workflow-roadmap--not-implemented) are direction only. A plan, native run status, saved report or prior consent is not permission to edit, resume, spend or publish. Each new entry point needs explicit admission and verification. |
+
 ## Risks to validate before expanding scope
 
 - A checked-out package can immediately change executable behavior when its files change. Review diffs before updating or reloading.
