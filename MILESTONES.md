@@ -1,6 +1,6 @@
 # Pi Setup delivery plan
 
-**M0–M11 are published through `225f191`.** The fixes `fdea5af` and [`920361a`](docs/m4-verification.md#post-checkpoint-remediation) supersede the defective checkpoints `0433c6c` and `3f4afd7` respectively. See [M8](#m8--audit-and-consolidate-managed-workflows) for additional findings on the published baseline. M12 is implemented locally. M13–M16 are a design direction only. Approve implementation one milestone at a time. Do not use the live Pi installation as a test fixture.
+**M0–M12 are published through `8e1aa52`.** The fixes `fdea5af` and [`920361a`](docs/m4-verification.md#post-checkpoint-remediation) supersede the defective checkpoints `0433c6c` and `3f4afd7` respectively. See [M8](#m8--audit-and-consolidate-managed-workflows) for additional findings on the published baseline. M13 is implemented locally. M14–M16 are a design direction only. Approve implementation one milestone at a time. Do not use the live Pi installation as a test fixture.
 
 ## M0 — Repository foundation
 
@@ -103,13 +103,20 @@ The [M11 hosted matrix](https://github.com/deehukong/pi-setup/actions/runs/52239
 - [x] Add `/pi-revise <audit-id> <numbers>` for a separately confirmed selection from the latest same-session audit. Verify the checkout and enforce the combined file scope.
 - [x] Reuse the implementation journal and executable gates. Admit at most one batch per HEAD in this project, with two corrections total, including after re-audit or restart. See [M12 evidence](docs/m12-verification.md).
 
+M12 `0639587` needed a [CI correction](docs/m12-verification.md#ci-correction-after-publication). The [hosted matrix](https://github.com/deehukong/pi-setup/actions/runs/52252421232) passed all eight jobs on `8e1aa52` without changing the managed deadline or excluding tests.
+
+## M13 — Additional language verification profiles
+
+- [x] Add explicit `node`, `python` and `go` profiles to `/pi-verify` and `/pi-review`. Keep Node as the default and preserve existing implementation and milestone evidence.
+- [x] Select only reviewed commands. Require matching tool identity, complete results and successful checks; block missing tools and uncertain evidence.
+- [x] Exercise real Python and Go suites and the opt-in Pi adapter in isolation. See [M13 verification](docs/m13-verification.md).
+
 ## Workflow roadmap — not implemented
 
 These are proposed capabilities, **not** installed commands, execution permissions or a promise of specific syntax. Each needs its own design review, implementation approval and acceptance evidence. Keep the existing commands usable throughout.
 
 | Milestone | Proposed scope | Required boundary |
 | --- | --- | --- |
-| M13 | Additional language verification profiles | Select reviewed commands, not arbitrary shell text. Prove exit, output and interruption semantics per profile; missing tools must block. |
 | M14 | Bounded continuous milestone execution | Preserve the serial default. Require explicit scope, cost limits and stop conditions for any continuation policy. |
 | M15 | Dependency-aware parallel work | Only independently owned work in isolated upstream worktrees, at most two active children. Require integrated verification. |
 | M16 | Launch convenience, compatibility, recovery and release hardening | Keep managed execution opt-in. Test upgrades and rollback on disposable systems before offering a new launch mode. |

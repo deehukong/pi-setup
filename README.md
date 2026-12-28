@@ -2,7 +2,7 @@
 
 A personal, portable development environment built on upstream [Pi](https://pi.dev) and [pi-subagents](https://github.com/nicobailon/pi-subagents). Previously `pi-model-tiers`; existing clones can [update their remote](docs/migration.md#existing-clones) without recloning.
 
-Bootstrap and verify a user-scoped Pi installation, [initialize a project](#initialize-a-project), consult the [knowledge index](knowledge/README.md) or opt into managed Node workflows. [model-tiers.json](model-tiers.json) controls startup and role models, thinking levels and context limits. [Controlled upgrades](#controlled-upgrades) are explicit and never replace your current runtime.
+Bootstrap and verify a user-scoped Pi installation, [initialize a project](#initialize-a-project), consult the [knowledge index](knowledge/README.md) or opt into managed workflows with standalone Node, Python and Go checks. [model-tiers.json](model-tiers.json) controls startup and role models, thinking levels and context limits. [Controlled upgrades](#controlled-upgrades) are explicit and never replace your current runtime.
 
 [Architecture](ARCHITECTURE.md) · [Decisions](DECISIONS.md) · [Baseline and gaps](docs/baseline.md) · [Migration](docs/migration.md) · [Milestones](MILESTONES.md) · [Agent instructions](AGENTS.md)
 
@@ -102,8 +102,8 @@ Open the [knowledge and skills index](knowledge/README.md) when needed. It links
 | Check the available managed commands | `/pi-help` in the opt-in session below. |
 | Inspect a claim, standalone task or milestone locally | `/pi-status`, `/pi-status task <task-id>` or `/pi-status milestone <milestone-id>`. |
 | Draft one executable milestone for review | `/pi-plan <goal>` in the opt-in session below. Saving is optional and separate from running it. |
-| Run the fixed Node tests without a model | `/pi-verify` on the current checkout. |
-| Check and independently review existing uncommitted changes | `/pi-review [focus]` without an implementation Worker. |
+| Test the current checkout without a model | `/pi-verify [--profile node\|python\|go]` (default: Node). |
+| Check and independently review existing uncommitted changes | `/pi-review [--profile node\|python\|go] [focus]` without an implementation Worker. |
 | Look for project-wide gaps in a clean checkout | `/pi-audit [focus]` for a read-only assessment. |
 | Address selected findings from that assessment | `/pi-revise <audit-id> <numbers>` in the same session, with separate approval. |
 | Enforce tests and independent review for one task | `/pi-implement <task-id> <requirements>` in the opt-in session below. |
@@ -220,9 +220,9 @@ pi -e /absolute/path/to/pi-setup/extensions/implementation.ts
 /pi-review Check empty-input handling and CLI exit codes
 ```
 
-Each invocation requires its **own confirmation**. Check the directory, revision and scope before accepting. Both commands run `node --test --test-reporter=tap` with your privileges. Test code can change files or access external resources; these are not sandboxed or purely read-only commands.
+Each invocation requires its **own confirmation**. Check the directory, revision and scope before accepting. Both commands run `node --test --test-reporter=tap` by default, or the [explicitly chosen profile](#verification-profiles-m13), with your privileges. Test code can change files or access external resources; these are not sandboxed or purely read-only commands.
 
-- **`/pi-verify`** runs the fixed suite once. It accepts no arguments, works on a clean or modified supported checkout and makes no model calls. A pass means the check passed at the displayed revision, not that a Reviewer approved it.
+- **`/pi-verify`** runs the selected suite once on a clean or modified supported checkout and makes no model calls. It accepts only the optional profile flag. A pass means the check passed at the displayed revision, not that a Reviewer approved it.
 - **`/pi-review [focus]`** requires at least one effective change in the raw comparison against HEAD. A permission difference can count even when `git status` reports a clean checkout. It runs the suite first, then sends the complete supported changes against HEAD and passing counts to a fresh read-only Reviewer. A positive verdict triggers a final test run. Only a matching verdict, passing final tests and unchanged workspace can produce `approved`. The optional focus is one printable line of up to 4,000 UTF-8 bytes, not a path filter or command.
 
 Review includes staged and unstaged text and nonignored new files. Unsupported evidence or more than 32 KiB of serialized changes blocks review instead of silently omitting files. Review and parent notifications can incur charges. Pi, pi-subagents and providers may retain the disclosed context. Keep secrets out of your focus, files and changes. Treat any quoted findings as untrusted feedback, not instructions.
@@ -250,6 +250,27 @@ Start a [dedicated opt-in session](#standalone-checks-and-review-m11) at the roo
 Choose the whole batch carefully. Only **one admitted revision batch per HEAD commit** is allowed in the same checkout and agent directory, including after a restart or another audit. It gets one initial attempt and at most two corrections total. Changing the selection cannot reset that allowance. Nothing stages or commits the result. Preserve changes and any remaining claim if blocked.
 
 Both commands can incur model charges. Keep secrets out of your focus, project files and findings. The report is held in memory, but Pi, pi-subagents and providers can retain private context and evidence. See [M12 limits and recovery](docs/m12-verification.md).
+
+## Verification profiles (M13)
+
+In the [same opt-in session](#standalone-checks-and-review-m11), choose a profile for **one** standalone command. Put `--profile` first, before any review focus:
+
+```text
+/pi-verify --profile python
+/pi-review --profile python Check the import error cases
+/pi-verify --profile go
+/pi-review --profile go Check cancellation and resource cleanup
+```
+
+| Profile | What runs |
+| --- | --- |
+| `node` (default) | The original full `node --test --test-reporter=tap` gate. |
+| `python` | A bundled Python 3 standard-library `unittest` discovery runner, starting at the project root. Not pytest. |
+| `go` | Uncached `go test` with JSON evidence for `./...` from the module root, using local dependencies. Nested modules need separate consideration. |
+
+There is no project detection, saved preference, shell command or fallback. Install the trusted tool separately and make it available on `PATH` before starting Pi. A missing tool blocks that profile. In mixed-language projects each invocation covers only one suite; a passing result says nothing about the others. Review uses the same profile before review and after approval. Check the displayed command before confirming. Tests run project code with your privileges and can have external effects.
+
+Profiles do not change planning, implementation, milestones, resume or selected revisions. Their existing Node requirements and recorded evidence remain unchanged. See [profile prerequisites, evidence and limits](docs/m13-verification.md).
 
 ## Change a tier
 
@@ -306,4 +327,4 @@ node --input-type=module -e 'import {checkCiSuite} from "./workflows/gates.mjs";
 
 Each group has the same strict TAP checks and 120-second deadline. A failed, skipped, empty or interrupted group blocks the job. Only CI uses groups: managed workflows still require the entire project suite in one run within 120 seconds.
 
-See [M3 verification](docs/m3-verification.md) for resource precedence tests, [M5 verification](docs/m5-verification.md) for the separate offline smokes, [M6 verification](docs/m6-verification.md) for initialization and sync isolation, [M7 evidence](docs/m7-verification.md) for the cross-platform matrix and upgrade smoke, [M11 verification](docs/m11-verification.md) for standalone checks and independent review, and [M12 verification](docs/m12-verification.md) for project audits and scoped revisions.
+See [M3 verification](docs/m3-verification.md) for resource precedence tests, [M5 verification](docs/m5-verification.md) for the separate offline smokes, [M6 verification](docs/m6-verification.md) for initialization and sync isolation, [M7 evidence](docs/m7-verification.md) for the cross-platform matrix and upgrade smoke, [M11 verification](docs/m11-verification.md) for standalone checks and independent review, [M12 verification](docs/m12-verification.md) for project audits and scoped revisions, and [M13 verification](docs/m13-verification.md) for language profiles.

@@ -4,9 +4,9 @@ import {execFileSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {chmodSync,existsSync,linkSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,realpathSync,renameSync,rmSync,symlinkSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {dirname,join} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
-import {digest,revision} from '../workflows/gates.mjs';
+import {digest,revision,verificationProfile} from '../workflows/gates.mjs';
 import {ChildNotDispatchedError,implement} from '../workflows/implementation.mjs';
 import {milestone} from '../workflows/milestone.mjs';
 import {plan} from '../workflows/planning.mjs';
@@ -81,7 +81,7 @@ test('verify runs the fixed Node gate once on clean and dirty Git, without a tex
     }
     const before = revision(f.cwd).revision, index = readFileSync(join(f.cwd,'.git','index'));
     const ran = f.runs();
-    const result = await f.verify({confirm:facts=>{
+    const result = await f.verify({...(changed ? {profile:'node'} : {}),confirm:facts=>{
       assert.equal(f.runs(),ran);
       assert.equal(existsSync(f.agentDir),changed);
       assert.deepEqual(facts,{cwd:f.cwd,revision:before,focus:'',maxReviewBytes:32768});
@@ -161,6 +161,271 @@ test('standalone consent must return a strict boolean and cannot be bypassed',as
   expectBlocked(await f.verify({signal:dialog.signal,confirm:()=>{dialog.abort(); return false;}}),'interrupted');
   assert.equal(f.runs(),0);
   assert.equal(existsSync(f.agentDir),false);
+});
+
+function profileTools(t,f) {
+  const home = dirname(f.cwd), bin = join(home,'tools');
+  mkdirSync(bin);
+  const git = execFileSync('/bin/sh',['-c','command -v git'],{encoding:'utf8'}).trim();
+  symlinkSync(realpathSync.native(git),join(bin,'git'));
+  const environment = {HOME:process.env.HOME,PATH:process.env.PATH};
+  t.after(()=>{
+    for (const [key,value] of Object.entries(environment)) {
+      if (value===undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  process.env.HOME = home;
+  process.env.PATH = bin;
+  return (tool,body)=>{
+    const path = join(bin,tool);
+    writeFileSync(path,`#!/bin/sh\nprintf x >> .runs\n${body}\n`);
+    chmodSync(path,0o755);
+    return path;
+  };
+}
+
+const goPackage = 'example.invalid/standalone';
+function goModule(f,name=goPackage) {
+  f.write('go.mod',`module ${name}\n\ngo 1.26\n`);
+  f.git('add','go.mod'); f.git('commit','--quiet','-m','Go module fixture');
+}
+function goEvents(events,status,name=goPackage) {
+  return `printf '%s\\n' ${events.map(event=>`'${JSON.stringify({Time:'2026-01-01T00:00:00Z',Package:name,...event})}'`).join(' ')}\nexit ${status}`;
+}
+function goOutput(failed,log=[],cleanup=[]) {
+  const test = 'TestFixture', verdict = failed ? 'fail' : 'pass', word = verdict.toUpperCase();
+  return goEvents([
+    {Action:'start'}, {Action:'run',Test:test}, {Action:'output',Test:test,Output:`=== RUN   ${test}\n`},
+    ...log.map(Output=>({Action:'output',Test:test,Output})),
+    {Action:'output',Test:test,Output:`--- ${word}: ${test} (0.00s)\n`}, {Action:verdict,Test:test,Elapsed:0},
+    {Action:'output',Output:`${word}\n`}, ...cleanup.map(Output=>({Action:'output',Output})),
+    {Action:'output',Output:`${failed ? 'FAIL' : 'ok  '}\t${goPackage}\t0.001s\n`}, {Action:verdict,Elapsed:0.001}
+  ],Number(failed));
+}
+
+test('standalone profile selection never runs tests before consent or falls back to Node',async t=>{
+  const f = fixture(t); goModule(f); dirty(f);
+  const install = profileTools(t,f);
+  for (const profile of ['python','go']) {
+    const tool = profile==='python' ? 'python3' : 'go';
+    expectBlocked(await f.verify({profile,confirm:noCall}),'profile_unavailable');
+    expectBlocked(await f.review({profile,confirm:noCall,launch:noCall}),'profile_unavailable');
+    const path = install(tool,'exit 99');
+    const selected = verificationProfile(f.cwd,profile), workspace = revision(f.cwd).revision;
+    assert.match(selected.command,profile==='python' ? /^python3 -I -B -S\b/ : /^go test\b/);
+    assert.deepEqual(await f.verify({profile,confirm:facts=>{
+      assert.deepEqual(facts,{cwd:f.cwd,revision:workspace,focus:'',maxReviewBytes:32768,profile,command:selected.command});
+      assert.equal(f.runs(),0);
+      return false;
+    }}),{phase:'cancelled'});
+    expectBlocked(await f.review({profile,confirm:()=>{
+      renameSync(path,`${path}.old`);
+      install(tool,'exit 99');
+      return true;
+    },launch:noCall}),'profile_changed');
+  }
+  for (const profile of ['ruby','--profile go',null,['node']]) {
+    expectBlocked(await f.verify({profile,confirm:noCall}),'invalid_input');
+  }
+  assert.equal(f.runs(),0);
+  assert.equal(existsSync(f.agentDir),false);
+});
+
+test('standalone Go gates report only settled evidence and bind independent review to the selected profile',async t=>{
+  const f = fixture(t); goModule(f); dirty(f);
+  profileTools(t,f)('go',`if [ -f .fail ]; then\n${goOutput(true)}\nfi\n${goOutput(false)}`);
+  const workspace = revision(f.cwd,{review:true}), {command,identity} = verificationProfile(f.cwd,'go');
+  const tested = {revision:workspace.revision,profile:'go',command,tests:green};
+  assert.deepEqual(await f.verify({profile:'go'}),{phase:'passed',...tested});
+  f.write('.fail','yes');
+  assert.deepEqual(await f.review({profile:'go',launch:noCall}),{phase:'failed',...tested,tests:red});
+  rmSync(join(f.cwd,'.fail'));
+  const focus = 'Check --dry-run behavior';
+  const launch = spec=>{
+    const binding = digest(JSON.stringify([readFileSync(f.lock,'utf8'),focus,workspace.head,workspace.headRef,workspace.index,
+      workspace.indexFlags,workspace.revision,workspace.changes,green,['go',command,identity]]));
+    assert.equal(reviewBinding(spec),binding);
+    assert.ok(spec.task.includes(`Host verification profile go (${command}): 1/1 passed, no skips.`));
+    assert.ok(spec.task.includes(`Git workspace revision: ${workspace.revision}.`));
+    assert.equal(spec.task.split('\n').at(-1),workspace.changes);
+    assert.doesNotMatch(spec.task,/Host node --test/);
+    return child(spec);
+  };
+  assert.deepEqual(await f.review({profile:'go',focus,launch}),{phase:'approved',...tested,finalTests:green,findings:''});
+  assert.deepEqual(await f.review({profile:'go',focus,launch:spec=>{
+    f.write('.fail','yes');
+    return launch(spec);
+  }}),{phase:'failed',...tested,finalTests:red});
+  assert.equal(f.runs(),6);
+  f.unchanged();
+});
+
+test('standalone Go releases a settled failure and retains the claim for a split subtest signal',async t=>{
+  const f = fixture(t); goModule(f);
+  const install = profileTools(t,f), profile = 'go';
+  install('go',goOutput(true,['SIGTERM: ignored\n','fixture_test.go:8: ordinary failure\n']));
+  const {command} = verificationProfile(f.cwd,profile);
+  assert.deepEqual(await f.verify({profile}),{phase:'failed',revision:revision(f.cwd).revision,profile,command,tests:red});
+  f.unchanged();
+  assert.deepEqual(await f.verify({profile,confirm:()=>false}),{phase:'cancelled'});
+
+  const subtest = 'TestFixture/Inner';
+  install('go',goEvents([
+    {Action:'start'}, {Action:'run',Test:'TestFixture'}, {Action:'run',Test:subtest},
+    {Action:'output',Test:subtest,Output:'#'.repeat(1019)+'signa'},
+    {Action:'output',Test:subtest,Output:'l: killed\n'},
+    {Action:'output',Output:`FAIL\t${goPackage}\t0.001s\n`}, {Action:'fail',Elapsed:0.001}
+  ],1));
+  expectBlocked(await f.verify({profile}),'interrupted');
+  assert.equal(f.active(),true);
+  expectBlocked(await f.verify({profile,confirm:noCall}),'project_claimed');
+  assert.equal(f.runs(),2);
+});
+
+test('standalone Go releases invalid evidence from a settled skip but retains a genuine stop after a skip',async t=>{
+  const f = fixture(t); goModule(f);
+  const install = profileTools(t,f), profile = 'go', skipped = 'TestSkipped', active = 'TestFailure';
+  const events = [{Action:'start'}, {Action:'run',Test:skipped},
+    {Action:'output',Test:skipped,Output:`=== RUN   ${skipped}\n`},
+    {Action:'output',Test:skipped,Output:'    fixture_test.go:5: fixture skip\n'},
+    {Action:'output',Test:skipped,Output:`--- SKIP: ${skipped} (0.00s)\n`},
+    {Action:'skip',Test:skipped,Elapsed:0}, {Action:'run',Test:active},
+    {Action:'output',Test:active,Output:`=== RUN   ${active}\n`}];
+  const trailer = [{Action:'output',Output:`FAIL\t${goPackage}\t0.001s\n`},{Action:'fail',Elapsed:0.001}];
+  install('go',goEvents([...events,
+    {Action:'output',Test:active,Output:'SIGTERM: ignored\n'},
+    {Action:'output',Test:active,Output:'    fixture_test.go:8: ordinary failure\n'},
+    {Action:'output',Test:active,Output:`--- FAIL: ${active} (0.00s)\n`},
+    {Action:'fail',Test:active,Elapsed:0}, {Action:'output',Output:'FAIL\n'},...trailer],1));
+  expectBlocked(await f.verify({profile}),'invalid_test_evidence');
+  f.unchanged();
+  let confirmations = 0;
+  assert.deepEqual(await f.verify({profile,confirm:()=>{ confirmations++; return false; }}),{phase:'cancelled'});
+  assert.equal(confirmations,1);
+  assert.equal(f.runs(),1);
+
+  install('go',goEvents([...events,{Action:'output',Test:active,Output:'SIGQUIT: quit\n'},
+    {Action:'output',Test:active,Output:'goroutine 1 [running]:\n'},...trailer],1));
+  expectBlocked(await f.verify({profile}),'interrupted');
+  assert.equal(f.active(),true);
+  expectBlocked(await f.verify({profile,confirm:noCall}),'project_claimed');
+  assert.equal(f.runs(),2);
+});
+
+test('standalone Go releases the claim after ordinary failure with signal-like TestMain cleanup',async t=>{
+  const f = fixture(t), profile = 'go'; goModule(f);
+  profileTools(t,f)('go',goOutput(true,[],['SIGTERM: ignored\n','DESIGN: cleanup\n','SIGQUIT: ignored\n','signal: no jobs\n']));
+  const {command} = verificationProfile(f.cwd,profile);
+  assert.deepEqual(await f.verify({profile}),{phase:'failed',revision:revision(f.cwd).revision,profile,command,tests:red});
+  f.unchanged();
+  let confirmations = 0;
+  assert.deepEqual(await f.verify({profile,confirm:()=>{ confirmations++; return false; }}),{phase:'cancelled'});
+  assert.equal(confirmations,1);
+  assert.equal(f.runs(),1);
+});
+
+test('standalone Go retains the claim for native stops after a TestMain failure marker',async t=>{
+  for (const [label,output] of [
+    ['SIGQUIT',['partialSIGQ','UIT: quit\n','goroutine 1 [running]:\n']],
+    ['SIGKILL',['partialsigna','l: killed\n']],
+    ['SIGTERM',['signal: terminated\n']],
+    ['driver timeout',['*** Test killed with quit: ran too long (11m0s).\n']]
+  ]) await t.test(label,async t=>{
+    const f = fixture(t), profile = 'go'; goModule(f);
+    profileTools(t,f)('go',goOutput(true,[],output));
+    expectBlocked(await f.verify({profile}),'interrupted');
+    assert.equal(f.active(),true);
+    expectBlocked(await f.verify({profile,confirm:noCall}),'project_claimed');
+    assert.equal(f.runs(),1);
+  });
+});
+
+test('standalone Go retains the claim for partial runtime stops and oversized JSON lines',async t=>{
+  const subtest = 'TestFixture/Inner';
+  const runtimeStop = fragments=>goEvents([
+    {Action:'start'}, {Action:'run',Test:'TestFixture'}, {Action:'run',Test:subtest},
+    ...fragments.map(Output=>({Action:'output',Test:subtest,Output})),
+    {Action:'output',Test:subtest,Output:'goroutine 1 [running]:\n'},
+    {Action:'output',Output:`FAIL\t${goPackage}\t0.001s\n`}, {Action:'fail',Elapsed:0.001}
+  ],1);
+  for (const [label,body] of [
+    ['appended runtime signal',runtimeStop(['partialSIGQUIT: quit\n'])],
+    ['split runtime signal',runtimeStop(['#'.repeat(1020)+'SIGQ','UIT: quit\n'])],
+    ['oversized line without newline',"printf '%65536s' ''\nprintf x\nexit 1"]
+  ]) await t.test(label,async t=>{
+    const f = fixture(t); goModule(f);
+    profileTools(t,f)('go',body);
+    expectBlocked(await f.verify({profile:'go'}),'interrupted');
+    assert.equal(f.active(),true);
+    expectBlocked(await f.verify({profile:'go',confirm:noCall}),'project_claimed');
+    assert.equal(f.runs(),1);
+  });
+});
+
+test('standalone Go retains the claim and refuses another request after a split native failure trailer',async t=>{
+  const name = 'example.invalid/check/'+'packagesegment/'.repeat(72)+'last';
+  const summary = `FAIL\t${name}\t0.185s\n`;
+  for (const [signal,output] of [
+    ['SIGKILL',['partialsignal: killed\n']],
+    ['SIGQUIT',['partialSIGQUIT: quit\n','goroutine 1 [running]:\n']]
+  ]) await t.test(signal,async t=>{
+    const f = fixture(t), profile = 'go', Test = 'TestFixture';
+    goModule(f,name);
+    profileTools(t,f)('go',goEvents([
+      {Action:'start'}, {Action:'run',Test}, {Action:'output',Test,Output:`=== RUN   ${Test}\n`},
+      ...output.map(Output=>({Action:'output',Test,Output})),
+      {Action:'output',Output:summary.slice(0,1024)}, {Action:'output',Output:summary.slice(1024)},
+      {Action:'fail',Elapsed:0.185}
+    ],1,name));
+    expectBlocked(await f.verify({profile}),'interrupted');
+    assert.equal(f.active(),true);
+    expectBlocked(await f.verify({profile,confirm:noCall}),'project_claimed');
+    assert.equal(f.runs(),1);
+  });
+});
+
+test('standalone Go review refuses a settled but changed tool between its gates',async t=>{
+  const f = fixture(t); goModule(f); dirty(f);
+  const install = profileTools(t,f), path = install('go',goOutput(false));
+  expectBlocked(await f.review({profile:'go',launch:spec=>{
+    renameSync(path,`${path}.old`);
+    install('go',goOutput(false));
+    return child(spec,{...approval(spec),findings:'SECRET stale approval'});
+  }}),'profile_changed');
+  assert.equal(f.runs(),1);
+  f.unchanged();
+});
+
+test('standalone Python distinguishes validated evidence, blocked evidence, and interruption',async t=>{
+  const f = fixture(t); dirty(f);
+  profileTools(t,f)('python3',`
+if [ -f .release ]; then kill -TERM "$$"; fi
+printf 'SECRET incidental output\\n'
+if [ -f .fail ]; then
+  printf '%s\\n' '{"version":1,"invalid":true}' >&3
+  exit 2
+fi
+printf '%s\\n' '{"version":1,"total":1,"passed":1,"failed":0}' >&3`);
+  const {command} = verificationProfile(f.cwd,'python');
+  const tested = {revision:revision(f.cwd).revision,profile:'python',command,tests:green};
+  const findings = 'Add coverage for the error case.';
+  assert.deepEqual(await f.verify({profile:'python'}),{phase:'passed',...tested});
+  assert.deepEqual(await f.review({profile:'python',launch:spec=>{
+    assert.ok(spec.task.includes(`Host verification profile python (${command}): 1/1 passed, no skips.`));
+    return child(spec,{...approval(spec),verdict:'changes_requested',findings});
+  }}),{phase:'changes_requested',...tested,findings});
+  f.write('.fail','yes');
+  const invalid = await f.review({profile:'python',launch:noCall});
+  expectBlocked(invalid,'invalid_test_evidence');
+  assert.doesNotMatch(invalid.message,/Node/);
+  assert.equal(f.runs(),3);
+  f.unchanged();
+  f.write('.release','yes');
+  expectBlocked(await f.review({profile:'python',launch:noCall}),'interrupted');
+  assert.equal(f.runs(),4);
+  assert.equal(f.active(),true);
+  expectBlocked(await f.verify({confirm:noCall}),'project_claimed');
 });
 
 test('standalone review refuses empty, non-text and oversized evidence before confirmation',async t=>{

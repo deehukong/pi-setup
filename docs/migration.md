@@ -42,6 +42,8 @@ M9 requires no settings migration. The [planning command](../README.md#managed-p
 
 [M12](m12-verification.md) requires no settings or journal migration. Start a fresh opt-in session for an audit. Do not import findings from old chats or treat an audit ID as permission. A new audit does not replace a spent revision task ID. Preserve the original checkout and agent directory, including the task journal and any outstanding claim.
 
+[M13](m13-verification.md) needs no settings or state migration. The optional Python and Go tools are not installed by bootstrap. Start a new opt-in session after reviewing any tool or checkout changes. Omitting `--profile` preserves Node verification. Existing journal and milestone evidence is never reinterpreted as a Python or Go result.
+
 ## Private runtime upgrade
 
 Only the reviewed Pi 1.11.0 → 1.12.0 private runtime transition with pi-subagents 0.91.0 is supported. `upgrade --check` requires the previous profile's valid verification and the same registered checkout path. A stage is a new executable tree, **not** a new agent directory. No credentials, sessions, tier ownership or package manager state are copied into it. Follow the [release and recovery guide](releases.md); migration of the runtime verification fingerprint and rollback both require a separate operator decision. Never restore stale settings over later edits.

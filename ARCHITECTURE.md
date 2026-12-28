@@ -117,7 +117,7 @@ The [future workflow commands](MILESTONES.md#workflow-roadmap--not-implemented) 
 
 ### M11 standalone verification and review
 
-`workflows/standalone.mjs` has two one-shot paths. Both bind explicit consent to the current workspace, use the same exclusive project claim and fixed Node gate, and check the Git identity and working revision across transitions. `/pi-verify` needs no model, native child preflight or textual diff. `/pi-review` requires bounded complete evidence of nonempty changes. A passing first check admits a single fresh built-in Reviewer using the shared native launcher. Its typed response must match an invocation-specific digest over the claim token, focus, Git evidence and counts. The displayed workspace revision and this review binding serve different purposes. A matching approval is provisional until the final gate passes at the same revision.
+`workflows/standalone.mjs` has two one-shot paths. Both bind explicit consent to the current workspace, use the same exclusive project claim and verification gate (Node by default), and check the Git identity and working revision across transitions. `/pi-verify` needs no model, native child preflight or textual diff. `/pi-review` requires bounded complete evidence of nonempty changes. A passing first check admits a single fresh built-in Reviewer using the shared native launcher. Its typed response must match an invocation-specific digest over the claim token, focus, Git evidence and counts. The displayed workspace revision and this review binding serve different purposes. A matching approval is provisional until the final gate passes at the same revision.
 
 These flows do not enter an implementation attempt, invoke a Worker, spend a correction, create a task journal or advance M5. Their local result is not recorded approval for any other workflow. Interrupted checks and uncertain dispatch keep the shared claim. See [M11 evidence and recovery](docs/m11-verification.md).
 
@@ -126,6 +126,12 @@ These flows do not enter an implementation attempt, invoke a Worker, spend a cor
 `workflows/audit.mjs` uses the existing user-scope built-in Reviewer in two fresh contexts. The first inspects a clean project. The host validates structured results, tracked text citations and file scopes; a second Reviewer must approve the complete proposed finding set if nonempty. Assumptions remain separate. The adapter retains only the latest report for that running session. The core binds the original immutable object to the session guard, project identity and exact observed baseline. Neither a displayed ID nor a copied report is an execution credential.
 
 A revision requires an explicit selection and a new human decision after seeing the exact proposed changes and files. The reused M4 journal uses a task ID derived from HEAD, not the focus, a finding, a selection or an invocation. This conservatively allows one batch on that commit per canonical checkout and agent directory. An interrupted attempt cannot be resumed by changing a selection. M12 reuses M5 path rules, the shared implementation attempt, fixed tests and fresh review. A review response is bound to the specific attempt, scope, test counts and complete changes. No audit file, milestone, new scheduler or model assignment is needed. See [M12 verification](docs/m12-verification.md).
+
+### M13 verification profiles
+
+`/pi-verify` and `/pi-review` can select exactly one reviewed profile per invocation. The host resolves it before consent, rechecks the tool identity at workflow boundaries and uses the same selection for the Reviewer evidence and both review gates. A profile is not a project-supplied script or an arbitrary command option. Every supported language needs its own interpretation of process exits, test results, empty runs, skips and interruption. Missing or ambiguous evidence blocks the workflow.
+
+The original Node gate remains the default. The CI-only grouped pass is not a selectable profile. M4, M5, M9, M10 resume and M12 retain their Node contracts; their journals and reports have no profile field to migrate. See [M13 evidence](docs/m13-verification.md).
 
 ## Knowledge lifecycle
 

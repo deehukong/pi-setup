@@ -5,6 +5,7 @@ import {lstatSync, readFileSync, realpathSync} from 'node:fs';
 import {constants as osConstants} from 'node:os';
 import {join} from 'node:path';
 import {StringDecoder} from 'node:string_decoder';
+import {resolveVerificationProfile} from './profiles.mjs';
 
 const maxBuffer = 8 * 1024 * 1024;
 export const maxReviewBytes = 32 * 1024;
@@ -343,6 +344,10 @@ export function testEvidence({error,status,signal,stdout}) {
 
 export class CheckInterruptedError extends Error {
   constructor() { super('Test process interrupted'); }
+}
+
+export function verificationProfile(cwd,name='node') {
+  return resolveVerificationProfile(cwd,name,{check,CheckInterruptedError,digest});
 }
 
 export async function check(cwd,signal) {

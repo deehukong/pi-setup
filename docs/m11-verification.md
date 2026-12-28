@@ -1,5 +1,7 @@
 # M11 — Standalone verification and independent review
 
+This page describes the original Node behavior, still the default. [M13](m13-verification.md) adds an optional `--profile` flag to both commands. The profile, when present, comes before any review focus.
+
 These [opt-in commands](../README.md#standalone-checks-and-review-m11) assess the **current checkout**. They never start an implementation Worker or turn an observation into permission to fix, stage, commit or publish anything. Neither command consumes a task ID, advances a milestone, spends a correction or creates a new journal or report. A result is not a transferable receipt. `/pi-status` can observe the shared project claim, not a history of standalone checks.
 
 ## Choose the right command
@@ -9,7 +11,7 @@ These [opt-in commands](../README.md#standalone-checks-and-review-m11) assess th
 | `/pi-verify` | One `node --test --test-reporter=tap` run. No model, delegation or native workflow preflight. | `passed` with counts and the unchanged workspace revision. No Reviewer verdict. |
 | `/pi-review [focus]` | First Node gate → one fresh built-in Reviewer → final Node gate only after a matching approval. No fixes or retries. | `approved` only if both checks passed, the exact review was approved and the workspace still matches. Not implementation approval. |
 
-`/pi-verify` takes no arguments. It can check clean or modified workspaces, including changes that are not suitable for a text review. It still requires a supported Git inventory and raw revision fingerprint. `/pi-review` requires at least one effective change in the raw comparison against HEAD, not an arbitrary commit, branch or pull request. A permission difference, such as a tracked file with mode `0600` instead of `0644`, can count even when `git status` reports a clean checkout. An optional focus is one trimmed printable line of up to 4,000 UTF-8 bytes. It supplements the default correctness, regression and test coverage review; it cannot change commands, select a subset of files or turn off checks.
+`/pi-verify` takes no positional arguments. It can check clean or modified workspaces, including changes that are not suitable for a text review. It still requires a supported Git inventory and raw revision fingerprint. `/pi-review` requires at least one effective change in the raw comparison against HEAD, not an arbitrary commit, branch or pull request. A permission difference, such as a tracked file with mode `0600` instead of `0644`, can count even when `git status` reports a clean checkout. An optional focus is one trimmed printable line of up to 4,000 UTF-8 bytes. It supplements the default correctness, regression and test coverage review; it cannot change commands, select a subset of files or turn off checks.
 
 ## Consent and evidence
 

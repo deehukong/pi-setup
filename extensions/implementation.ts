@@ -33,6 +33,7 @@ const dispatchEntry = 'pi-setup.implementation-dispatch';
 const stageMs = 15 * 60 * 1000;
 const dialogMs = 120000;
 const sessionRequired = 'Use an idle, persisted Pi session at the trusted canonical Git project root';
+const standaloneProfileOption = '[--profile node|python|go]';
 const managedHelp = [
   'Managed help: Opt in with pi -e /absolute/path/to/pi-setup/extensions/implementation.ts.',
   `${sessionRequired} (TUI or RPC). Dedicate it to this work and close other writers.`,
@@ -42,8 +43,8 @@ const managedHelp = [
   '/pi-implement <task-id> <requirements> — Confirm a standalone task. Its ID is single-use; standalone tasks cannot be resumed.',
   '/pi-milestone <milestone-id> <next-task-id> — Confirm one task from a committed plan. Start clean with the report ignored and absent.',
   '/pi-resume <milestone-id> — Confirm the next task at a verified pause. Keep prior changes unstaged and uncommitted; use the same checkout, agent directory and remaining correction budget.',
-  '/pi-verify — Confirm one fixed Node check. No model calls.',
-  '/pi-review [focus] — Confirm checks and one independent read-only review of existing changes. No fixes, retries or implementation approval.',
+  `/pi-verify ${standaloneProfileOption} — Confirm one fixed check (Node by default). No model calls.`,
+  `/pi-review ${standaloneProfileOption} [focus] — Confirm checks (Node by default) and one independent read-only review of existing changes. No fixes, retries or implementation approval.`,
   '/pi-audit [focus] — Confirm a read-only audit of a clean checkout. Findings and assumptions are private; the latest report is usable only in this session.',
   '/pi-revise <audit-id> <numbers> — Select verified findings, e.g. 1,3. Separately confirm the exact scope; one single-use batch per HEAD, with no automatic resume.',
   'Help and status make no model calls. Planning, review, audit and execution can incur model charges and disclose project context; do not include secrets. Tests run project code with your privileges. Only implementation, milestone execution and selected revisions authorize a Worker to edit. No automatic staging, commits, or publication.',
@@ -501,9 +502,14 @@ export default function implementationExtension(pi: ExtensionAPI) {
     const blocked = managedBlock();
     if (blocked) { ctx.ui.notify(`${label} blocked: ${blocked}`, 'error'); return; }
     const reviewing = mode === 'review';
-    const focus = args.trim();
-    if (reviewing ? Buffer.byteLength(focus) > 4000 || /[\p{C}\p{Zl}\p{Zp}]/u.test(args) : focus !== '') {
-      ctx.ui.notify(`${label} blocked: Usage: ${reviewing ? '/pi-review [single-line focus, max 4000 UTF-8 bytes]' : '/pi-verify'}`, 'error');
+    const input = args.trim();
+    const selection = /^--profile +(node|python|go)(?: +|$)/.exec(input);
+    const profile = selection?.[1] ?? 'node';
+    const focus = selection ? input.slice(selection[0].length).trim() : input;
+    const invalidFocus = focus.startsWith('--') || /(?:^|\s)--profile(?=[=\s]|$)/u.test(focus) || Buffer.byteLength(focus) > 4000;
+    if (/[\p{C}\p{Zl}\p{Zp}]/u.test(args) || (reviewing ? invalidFocus : focus !== '')) {
+      const usage = reviewing ? `/pi-review ${standaloneProfileOption} [single-line focus, max 4000 UTF-8 bytes]` : `/pi-verify ${standaloneProfileOption}`;
+      ctx.ui.notify(`${label} blocked: Usage: ${usage}`, 'error');
       return;
     }
     busy = true;
@@ -517,12 +523,16 @@ export default function implementationExtension(pi: ExtensionAPI) {
       failure = 'Cannot safely verify the workflow prerequisites or evidence.';
       const cwd = ctx.cwd;
       const agentDir = targetDirectory(getAgentDir());
-      const confirm = async (facts:{cwd:string, revision:string, focus?:string, maxReviewBytes?:number}) => {
+      const confirm = async (facts:{cwd:string, revision:string, focus?:string, maxReviewBytes?:number, profile?:'python'|'go', command?:string}) => {
         assertSession();
         const preview = [
           `Directory: ${planningDisplay(facts.cwd)}`, `Revision: ${facts.revision}`,
-          `Checks: node --test --test-reporter=tap (${reviewing ? 'before review and after approval' : 'once'}).`,
+          ...(facts.profile ? [`Verification profile: ${facts.profile}.`] : []),
+          `Checks: ${facts.command ?? 'node --test --test-reporter=tap'} (${reviewing ? 'before review and after approval' : 'once'}).`,
+          ...(facts.profile === 'python' ? ['Python uses standard-library unittest discovery at the project root without writing .pyc files.'] :
+            facts.profile === 'go' ? ['Go checks the current module with ./... (excluding nested modules), without cached test results or network dependency fetches.'] : []),
           'This runs project test code with your privileges. Use only a trusted project and test suite.',
+          ...(facts.profile ? ['These checks are not a sandbox.'] : []),
           ...(reviewing ? [
             `Focus: ${facts.focus ? JSON.stringify(facts.focus) : '(none)'}. The focus does not narrow the changes reviewed.`,
             `One fresh read-only Reviewer receives all existing staged, unstaged, and nonignored untracked changes against HEAD, up to ${facts.maxReviewBytes} bytes. Oversized evidence blocks review rather than being truncated.`,
@@ -531,11 +541,11 @@ export default function implementationExtension(pi: ExtensionAPI) {
           'No automatic fixes, retries, staging, commits or publication. This does not grant implementation approval.'
         ].join('\n\n');
         const confirmed = await confirmWithPreview(ctx, signal, `Approve standalone ${mode}?`, preview,
-          reviewing ? 'Run checks and independent review' : 'Run the fixed Node check');
+          reviewing ? 'Run checks and independent review' : facts.profile ? `Run the fixed ${facts.profile} check` : 'Run the fixed Node check');
         assertSession();
         return confirmed === true;
       };
-      const common = {cwd, agentDir, signal, assertSession, confirm};
+      const common = {cwd, agentDir, signal, assertSession, confirm, profile};
       let result;
       if (reviewing) {
         failure = 'The pinned user-scope Reviewer or workflow lifecycle capabilities are unavailable.';
@@ -556,6 +566,7 @@ export default function implementationExtension(pi: ExtensionAPI) {
           result.phase === 'cancelled' ? 'Approval was not given. No tests or Reviewer ran.' :
           result.phase === 'changes_requested' ? 'The Reviewer requested changes. No fixes were attempted.' :
           result.finalTests ? 'The final check failed; the review is not approved.' : 'The check failed.',
+        result.profile ? `Verification profile: ${result.profile}. Command: ${result.command}.` : undefined,
         result.tests ? `${reviewing ? 'Initial check' : 'Check'}: ${counts(result.tests)}.` : undefined,
         result.finalTests ? `Final check: ${counts(result.finalTests)}.` : undefined,
         reviewing && success ? 'This is not implementation approval.' : undefined,
@@ -839,7 +850,7 @@ export default function implementationExtension(pi: ExtensionAPI) {
   pi.registerCommand('pi-status', {description:'Inspect redacted local managed workflow evidence', handler:inspectStatus});
   pi.registerCommand('pi-resume', {description:'Confirm the next task at a verified milestone pause',
     handler:(args,ctx) => execute(args,ctx,'resume')});
-  pi.registerCommand('pi-verify', {description:'Confirm one fixed Node check without model calls',
+  pi.registerCommand('pi-verify', {description:'Confirm one fixed verification profile without model calls',
     handler:(args,ctx) => executeStandalone(args,ctx,'verification')});
   pi.registerCommand('pi-review', {description:'Confirm checks and one independent review of existing changes',
     handler:(args,ctx) => executeStandalone(args,ctx,'review')});

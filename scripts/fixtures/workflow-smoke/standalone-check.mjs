@@ -20,11 +20,11 @@ test('fixture check',()=>{
 });
 `;
 
-async function request({pi,extension,project,env},message,{consent,phase,revision,failAt}) {
+export async function request({pi,extension,project,env},message,{consent,phase,revision,failAt,command='node --test --test-reporter=tap'}) {
   const review = message.startsWith('/pi-review');
   const label = review ? 'review' : 'verification';
   const child = spawn(process.execPath,[pi,'--mode','rpc','-e',extension],{
-    cwd:project,env:{...env,FIXTURE_FAIL_AT:String(failAt ?? 0)},stdio:['pipe','pipe','pipe'],timeout:90000
+    cwd:project,env:{...env,FIXTURE_FAIL_AT:String(failAt ?? 0)},stdio:['pipe','pipe','pipe'],timeout:command.startsWith('go test') ? 300000 : 90000
   });
   const closed = once(child,'close');
   let response,terminal,prompt,problem,stderr='';
@@ -50,9 +50,10 @@ async function request({pi,extension,project,env},message,{consent,phase,revisio
         assert(!prompt && consent!==undefined,'Unexpected confirmation');
         assert.equal(entry.title,`Approve standalone ${label}?`);
         prompt = entry.message;
-        for (const part of [project,revision,'node --test --test-reporter=tap',...(review?['32768','Reviewer']:[])]) {
+        for (const part of [project,revision,command,...(review?['32768','Reviewer']:[])]) {
           assert(prompt.includes(part),`Missing confirmation detail: ${part}`);
         }
+        if (!command.startsWith('node ')) assert.doesNotMatch(prompt,/node --test/);
         assert.match(prompt,/privileges/i);
         if (review) {
           assert.equal(prompt.includes(focus),message.includes(focus));
