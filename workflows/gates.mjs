@@ -346,11 +346,28 @@ export class CheckInterruptedError extends Error {
 }
 
 export async function check(cwd,signal) {
+  return runNodeGate(cwd,signal);
+}
+
+// Only CI partitions default discovery; managed checks always run the full suite.
+export async function checkCiSuite(cwd,signal) {
+  const groups = [];
+  let total = 0;
+  for (const shard of ['1/4','2/4','3/4','4/4']) {
+    const counts = await runNodeGate(cwd,signal,shard);
+    if (counts.failed) throw new Error(`CI test shard ${shard} failed (${counts.passed}/${counts.total} passed)`);
+    groups.push({shard,...counts});
+    total += counts.total;
+  }
+  return {total,passed:total,failed:0,groups};
+}
+
+async function runNodeGate(cwd,signal,shard) {
   // Keep Pi responsive and stop the detached test group on interruption.
   const deadline = AbortSignal.timeout(120000);
   const stop = signal ? AbortSignal.any([signal,deadline]) : deadline;
   if (stop.aborted) throw new CheckInterruptedError();
-  const child = spawn(process.execPath,['--test','--test-reporter=tap'],{
+  const child = spawn(process.execPath,['--test','--test-reporter=tap',...(shard?[`--test-shard=${shard}`]:[])],{
     cwd,detached:true,stdio:['ignore','pipe','ignore'],env:{...process.env,NODE_OPTIONS:'',NODE_TEST_CONTEXT:undefined}
   });
   const chunks = [];

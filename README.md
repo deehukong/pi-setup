@@ -298,4 +298,12 @@ node apply-tiers.mjs --agent-dir "$HOME/.pi/agent" --apply
 
 ## Tests
 
-Run `npm test` for isolated synthetic cases. See [M3 verification](docs/m3-verification.md) for resource precedence tests, [M5 verification](docs/m5-verification.md) for the separate offline smokes, [M6 verification](docs/m6-verification.md) for initialization and sync isolation, [M7 evidence](docs/m7-verification.md) for the cross-platform matrix and upgrade smoke, [M11 verification](docs/m11-verification.md) for standalone checks and independent review, and [M12 verification](docs/m12-verification.md) for project audits and scoped revisions.
+Run `npm test` for the full isolated synthetic suite. The [CI matrix](.github/workflows/ci.yml) also runs strict Node verification in four sequential groups. Reproduce that CI-only pass from the repository root with:
+
+```sh
+node --input-type=module -e 'import {checkCiSuite} from "./workflows/gates.mjs"; console.log(await checkCiSuite(process.cwd()))'
+```
+
+Each group has the same strict TAP checks and 120-second deadline. A failed, skipped, empty or interrupted group blocks the job. Only CI uses groups: managed workflows still require the entire project suite in one run within 120 seconds.
+
+See [M3 verification](docs/m3-verification.md) for resource precedence tests, [M5 verification](docs/m5-verification.md) for the separate offline smokes, [M6 verification](docs/m6-verification.md) for initialization and sync isolation, [M7 evidence](docs/m7-verification.md) for the cross-platform matrix and upgrade smoke, [M11 verification](docs/m11-verification.md) for standalone checks and independent review, and [M12 verification](docs/m12-verification.md) for project audits and scoped revisions.

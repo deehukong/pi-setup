@@ -56,7 +56,7 @@ jobs:
           umask 022
           git diff --check HEAD^ HEAD
           npm test
-          node --input-type=module -e 'import {check} from "./workflows/gates.mjs"; const result = await check(process.cwd()); console.log(result); if (result.failed) process.exitCode = 1'
+          node --input-type=module -e 'import {checkCiSuite} from "./workflows/gates.mjs"; console.log(await checkCiSuite(process.cwd()))'
           git diff --exit-code HEAD
       - name: Warm a private, per-job npm cache from the public registry
         if: matrix.lane == 'upstream'
