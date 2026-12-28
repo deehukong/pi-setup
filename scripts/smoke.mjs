@@ -6,6 +6,7 @@ import {constants,copyFileSync,cpSync,existsSync,mkdirSync,mkdtempSync,readFileS
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {onPath} from '../lib/runtime.mjs';
+import {launchChecks} from './fixtures/launch-check.mjs';
 
 const root = resolve(import.meta.dirname,'..');
 const cli = join(root,'bin/pi-setup.mjs');
@@ -46,6 +47,9 @@ try {
   const snapshot = () => ['settings.json','models.json','pi-setup/ownership.json','pi-setup/bootstrap.json']
     .map(file=>readFileSync(join(dir,file),'utf8'));
   const before = snapshot();
+  const launch = launchChecks({repo:root,env,dir,home});
+  launch.verify(join(dir,'pi-setup/runtime/node_modules/.bin/pi'));
+  assert.deepEqual(snapshot(),before);
   const clean = run([cli,'doctor','--runtime'],0,portable);
   assert.match(clean,/planner \(package\)/);
   run([cli,'bootstrap','--apply']);
@@ -130,6 +134,7 @@ try {
     assert.equal(realpathSync(resolve(existing,settings.packages[2])),root);
     assert.equal(readFileSync(planner,'utf8'),plannerText);
     assert(!existsSync(join(existing,'pi-setup/runtime')));
+    launch.recipe(2,undefined,existing); // A chain of aliases is not a supported npm bin layout.
     assert.equal(statSync(entry).ino,original.ino,'Compatible package replaced');
     const state = JSON.parse(readFileSync(join(existing,'pi-setup/bootstrap.json')));
     assert.equal(Object.hasOwn(state.managed,'subagents'),!source);
@@ -138,5 +143,14 @@ try {
     assert.deepEqual(JSON.parse(readFileSync(file)),settings);
     assert.equal(statSync(entry).ino,original.ino);
   }
+  // Reproduce a conventional global npm layout inside this disposable home.
+  // The new selection must be freshly verified even though Pi itself is unchanged.
+  renameSync(join(dir,'pi-setup/runtime'),join(home,'lib'));
+  rmSync(join(bin,'pi'));
+  const {pi} = JSON.parse(readFileSync(join(root,'config/dependencies.json')));
+  symlinkSync(`../lib/node_modules/${pi.package}/dist/bundle/cli.js`,join(bin,'pi'));
+  launch.recipe(1,undefined,env.PI_CODING_AGENT_DIR);
+  run([cli,'bootstrap','--apply'],0,portable);
+  launch.recipe(0,join(bin,'pi'),env.PI_CODING_AGENT_DIR);
   console.log(`PASS offline upstream smoke: ${process.platform}/${process.arch} Node ${process.versions.node}`);
 } finally { rmSync(home,{recursive:true,force:true}); }

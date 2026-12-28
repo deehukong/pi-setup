@@ -39,6 +39,7 @@ Approved for the Pi Setup roadmap. Approval of the design is distinct from permi
 | D28 | Select a reviewed standalone test profile explicitly. | Bind consent and review to one tool and command. Never infer a profile from files, fall back to another language or reinterpret historical Node approvals. Extending a durable workflow requires separate design for its stored verification contract. |
 | D29 | Authorize one bounded serial sequence, not a persistent queue. | Require the exact next task IDs, a hard attempt ceiling and a reported child-token threshold. Reserve the remaining shared corrections at every task boundary. Meter verified completions before any further dispatch; never describe reported usage as a provider billing cap. Hold one project claim and preserve v1 receipts, not restart authority. |
 | D30 | Authorize a single independent pair, not a parallel queue. | Both tasks must be ready at the same clean commit and have disjoint ownership. Native worktree capture stages and retains child changes. Check both terminations and retained trees before one host integration and combined verification. No serial checkpoint, replay, automatic cleanup or fallback. |
+| D31 | Print a checked launch recipe; leave execution to the operator and Pi. | Explicit project and profile, current static bootstrap evidence and a supported npm selection only. No autoload, persisted preference, shell execution, trust override or workflow request. Verify upgrade, rollback and managed compatibility separately. |
 
 ## Risks to validate before expanding scope
 

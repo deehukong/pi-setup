@@ -57,7 +57,8 @@ The target is determined by `--agent-dir`, then `PI_CODING_AGENT_DIR`, then `~/.
 | `sync` | M1: tier settings only; default check, `--dry-run` for static planning, `--apply` to reconcile. No Git pull, package upgrades or implicit deletion. |
 | `doctor` | Report versions, ownership, conflicts, missing capabilities and optional features. Separate offline checks from opt-in runtime probes. |
 | `upgrade --check` / `upgrade --apply` | M7: static eligibility by default; stage and version-check the reviewed private runtime separately. The operator selects it and verifies the shared profile. |
-| `rollback` | Roadmap only, not an implemented command. For M7 restore the original selection and matching release; for interrupted tier writes use `--recover`. |
+| `launch-recipe --project ABS --agent-dir ABS` | M16: print one checked interactive launch line. Git metadata only; no Pi launch, settings changes, trust answer or workflow authorization. |
+| `rollback` | Not an implemented command. For M7 restore the original selection and matching release; for interrupted tier writes use `--recover`. |
 | `init-project` | Preview and seed missing project-owned files without taking ownership of them |
 
 M1 delivered tier `sync`; M2 adds `bootstrap` and `doctor` (opt in with `--runtime` to load trusted extensions). M6 adds static `init-project --project DIR` (preview unless `--apply` is explicit). `npm run check` remains a catalog-aware tier check. `--recover` is limited to an interrupted tier transaction, not general rollback.
@@ -101,7 +102,7 @@ Keep the [M4 and M5 execution paths](docs/m8-verification.md) opt-in. One host c
 
 An observed Git baseline includes the HEAD commit, symbolic identity, staged entries and index flags in addition to raw working file evidence. Compare these at the same boundaries in both flows. A content fingerprint alone cannot distinguish a same-commit branch switch. Reject intent-to-add rather than trying to present it as a staged empty file. A malformed test result is not a correctable failure, and ambiguous native JSON cannot establish child settlement.
 
-The [future workflow commands](MILESTONES.md#workflow-roadmap--not-implemented) must reuse these boundaries rather than treating an AI-authored plan as consent or native process revival as project recovery. No new agent, automatic loader, verification profile or parallel execution path is part of M8.
+[Later milestones](MILESTONES.md#evidence-for-each-milestone) must reuse these boundaries rather than treating an AI-authored plan as consent or native process revival as project recovery. No new agent, automatic loader, verification profile or parallel execution path is part of M8.
 
 ### M9 planning boundary
 
@@ -146,6 +147,10 @@ An intent spends one attempt. A settled native child supplies reported usage for
 The extension submits one named `runs.all` workflow. Native pi-subagents owns scheduling, worktrees, branches and retention. `extensions/parallel-evidence.mjs` checks both child inventories, observed process closures, launch contracts and retained native handoffs. A launch digest does not attest to the worktree. `workflows/parallel-workspace.mjs` independently verifies the registered worktrees, common repository, base, branches, staged and working bytes, exact ownership and regenerated patches before applying both changes to the source. The command never stages the source or operates the worktree lifecycle.
 
 Only the integrated source can pass the two fixed Node gates and one independent review. A new v2 report records that combined approval. A stop is never a v1 pause. See [M15 verification and recovery](docs/m15-verification.md).
+
+### M16 launch and release boundary
+
+The setup CLI can print a single POSIX shell line for an existing profile and project. It reuses the default bootstrap plan, receipt and executable selection and checks Git metadata, not project contents or execution history. It does not invoke Pi, modify the package manifest or install a launcher. Only the operator can run the reviewed line. Native `--agent-dir` selects the profile; `-e` adds the existing extension for that process only. Pi owns interactive startup and trust. None of these checks creates an execution credential or changes the status or recovery rules. See [M16 evidence](docs/m16-verification.md).
 
 ## Knowledge lifecycle
 

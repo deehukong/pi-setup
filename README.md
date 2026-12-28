@@ -93,6 +93,21 @@ These documents belong to the project immediately. Customize them there. Repeati
 
 Open the [knowledge and skills index](knowledge/README.md) when needed. It links existing practices and skills, not project records. Propose sanitized additions privately and obtain explicit human approval of the exact text before inclusion. Neither bootstrap nor initialization collects project content or session history.
 
+## Get a managed launch command (M16)
+
+After bootstrap, use this optional helper to **print, not run**, a command for the [managed workflows](#choosing-a-development-workflow). It handles a private Pi outside `PATH` and quotes spaces and apostrophes. Set `project` to the physical Git root of the project you trust and `profile` to the existing agent directory you verified. Use absolute paths, not symlinks. From the reviewed Pi Setup checkout:
+
+```sh
+node bin/pi-setup.mjs doctor --runtime --agent-dir "$profile" &&
+  node bin/pi-setup.mjs launch-recipe --project "$project" --agent-dir "$profile"
+```
+
+1. Check the doctor's output. Doctor runs the trusted user setup outside the project. The recipe command checks local files, the bootstrap fingerprint, Pi's npm layout and Git metadata without starting Pi. **0** prints one command; **1** means bootstrap is pending; **2** means stop and inspect the setup. Neither failure prints a command.
+2. Review the line privately. It checks for terminal input/output, enters the physical project in a subshell and starts the selected Pi with `--agent-dir` and this checkout's explicit `-e` extension. Copy the reviewed line manually into a trusted POSIX shell in the same environment. Never use `eval` or pipe the output to a shell. If paths, software, settings or the environment change, verify again.
+3. Answer Pi's normal project trust question if prompted. Check `/pi-help` and `/pi-status`. A recipe is not a trust decision, permission to run work or a recovery action. Nothing is installed or enabled for later sessions. Existing paused work still needs fresh consent; a claim still means stop.
+
+Use distinct, non-overlapping project, agent and Pi Setup directories, an ordinary `.git` directory and trusted absolute `PATH` entries outside the project. Wrappers, linked source worktrees and nonstandard installations can be unsupported. The existing [manual launch](#managed-implementation-m4) remains available for independently verified setups. See [scope, failure handling and verification](docs/m16-verification.md).
+
 ## Choosing a development workflow
 
 | Need | Use today |
@@ -112,7 +127,7 @@ Open the [knowledge and skills index](knowledge/README.md) when needed. It links
 | Run an independent two-task plan in separate worktrees | [Parallel milestones](#isolated-parallel-pair-m15): name both tasks and authorize one combined review. |
 | Continue one task at a verified pause | `/pi-resume <milestone-id>`. Check the proposed next task before confirming. |
 
-All ten `/pi-` commands above come from one opt-in extension. Only `/pi-implement`, `/pi-milestone`, `/pi-resume` and `/pi-revise` can start an implementation Worker. `/pi-verify` and `/pi-review` also run tests, but never attempt fixes. None authorizes publication. The [remaining roadmap entries](MILESTONES.md#workflow-roadmap--not-implemented) are not available.
+All ten `/pi-` commands above come from one opt-in extension. Only `/pi-implement`, `/pi-milestone`, `/pi-resume` and `/pi-revise` can start an implementation Worker. `/pi-verify` and `/pi-review` also run tests, but never attempt fixes. None authorizes publication. The launch helper is a separate, print-only setup command, not an eleventh managed command.
 
 ## Managed planning (M9)
 
@@ -367,4 +382,4 @@ node --input-type=module -e 'import {checkCiSuite} from "./workflows/gates.mjs";
 
 Each group has the same strict TAP checks and 120-second deadline. A failed, skipped, empty or interrupted group blocks the job. Only CI uses groups: managed workflows still require the entire project suite in one run within 120 seconds.
 
-See [M3 verification](docs/m3-verification.md) for resource precedence tests, [M5 verification](docs/m5-verification.md) for the separate offline smokes, [M6 verification](docs/m6-verification.md) for initialization and sync isolation, [M7 evidence](docs/m7-verification.md) for the cross-platform matrix and upgrade smoke, [M11 verification](docs/m11-verification.md) for standalone checks and independent review, [M12 verification](docs/m12-verification.md) for project audits and scoped revisions, [M13 verification](docs/m13-verification.md) for language profiles, [M14 verification](docs/m14-verification.md) for bounded continuation and [M15 verification](docs/m15-verification.md) for isolated pairs.
+See [M3 verification](docs/m3-verification.md) for resource precedence tests, [M5 verification](docs/m5-verification.md) for the separate offline smokes, [M6 verification](docs/m6-verification.md) for initialization and sync isolation, [M7 evidence](docs/m7-verification.md) for the cross-platform matrix and upgrade smoke, [M11 verification](docs/m11-verification.md) for standalone checks and independent review, [M12 verification](docs/m12-verification.md) for project audits and scoped revisions, [M13 verification](docs/m13-verification.md) for language profiles, [M14 verification](docs/m14-verification.md) for bounded continuation, [M15 verification](docs/m15-verification.md) for isolated pairs and [M16 verification](docs/m16-verification.md) for launch and rollback checks.

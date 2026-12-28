@@ -24,13 +24,49 @@ function report({dir,adopt}, {pi,packages,tierPlan,guard}, {checkout,pins,portab
   console.log('Static inspection only: active extensions, versions of executables and provider availability unverified.');
 }
 
-async function main() {
-  const {positionals,values,tokens} = parseArgs({allowPositionals:true,tokens:true,options:{
-    'dry-run':{type:'boolean'},apply:{type:'boolean'},runtime:{type:'boolean'},adopt:{type:'boolean'},
-    config:{type:'string'},'agent-dir':{type:'string'},project:{type:'string'},help:{type:'boolean',short:'h'},
-    check:{type:'boolean'},cache:{type:'string'},'stage-dir':{type:'string'}
-  }});
+const launchUsage = 'node bin/pi-setup.mjs launch-recipe --project ABS --agent-dir ABS';
+const launchUnavailable = 'Launch recipe unavailable; check the inputs and supported setup locally.';
+
+async function printLaunchRecipe(args) {
+  if (args.length === 1 && ['--help','-h'].includes(args[0])) {
+    console.log(launchUsage);
+    return 0;
+  }
+  const {tokens,values} = parseArgs({args,tokens:true,options:{project:{type:'string'},'agent-dir':{type:'string'}}});
+  if (tokens.length !== 2 || tokens.some(token => token.kind !== 'option') ||
+      values.project === undefined || values['agent-dir'] === undefined) throw new Error(launchUnavailable);
+  const {launchRecipe} = await import('../lib/launch-recipe.mjs');
+  const recipe = launchRecipe(values.project,values['agent-dir']);
+  if (!recipe) {
+    console.error('Bootstrap pending; no launch recipe printed.');
+    return 1;
+  }
+  console.log(recipe);
+  console.error('Static snapshot only; no launch or trust decision. Verify runtime, project and paths before manual use.');
+  return 0;
+}
+
+function existingArgs(args) {
+  try {
+    return parseArgs({args,allowPositionals:true,tokens:true,options:{
+      'dry-run':{type:'boolean'},apply:{type:'boolean'},runtime:{type:'boolean'},adopt:{type:'boolean'},
+      config:{type:'string'},'agent-dir':{type:'string'},project:{type:'string'},help:{type:'boolean',short:'h'},
+      check:{type:'boolean'},cache:{type:'string'},'stage-dir':{type:'string'}
+    }});
+  } catch (error) {
+    if (args.includes('launch-recipe')) throw new Error(launchUnavailable);
+    throw error;
+  }
+}
+
+async function main(args) {
+  if (args[0] === 'launch-recipe') {
+    try { return await printLaunchRecipe(args.slice(1)); }
+    catch { throw new Error(launchUnavailable); }
+  }
+  const {positionals,values,tokens} = existingArgs(args);
   const [command] = positionals;
+  if (positionals.includes('launch-recipe')) throw new Error(launchUnavailable);
   if (command !== 'init-project' && values.project !== undefined) throw new Error('--project is only supported by init-project');
   if (command !== 'upgrade' && ['check','cache','stage-dir'].some(name => values[name] !== undefined)) {
     throw new Error('--check, --cache and --stage-dir are only supported by upgrade');
@@ -66,12 +102,13 @@ async function main() {
 npm run doctor -- [--runtime] [--config FILE] [--agent-dir DIR]
 node bin/pi-setup.mjs init-project --project DIR [--dry-run | --apply]
 node bin/pi-setup.mjs upgrade --agent-dir DIR [--check [--stage-dir DIR] | --apply --cache DIR --stage-dir DIR]
+${launchUsage}
 Exit: 0 matched, 1 pending, 2 conflict/error. --apply approves only the named command's changes.
 init-project previews by default; its --apply only seeds missing documents in an existing directory.
 upgrade previews by default; its --apply only stages a private Pi runtime, never selects it.`);
     return 0;
   }
-  if (positionals.length !== 1 || !['bootstrap','doctor'].includes(command)) throw new Error('Choose bootstrap, doctor, init-project or upgrade');
+  if (positionals.length !== 1 || !['bootstrap','doctor'].includes(command)) throw new Error('Choose bootstrap, doctor, init-project, upgrade or launch-recipe');
   const doctor = command === 'doctor';
   if ((doctor && (values.apply || values.adopt || values['dry-run'])) || (!doctor && values.runtime) ||
       (values.apply && values['dry-run'])) throw new Error('Incompatible options; see --help');
@@ -102,5 +139,5 @@ upgrade previews by default; its --apply only stages a private Pi runtime, never
   return verify(params,ready,true);
 }
 
-try { process.exitCode = await main(); }
+try { process.exitCode = await main(process.argv.slice(2)); }
 catch (error) { console.error(error.message); process.exitCode = 2; }

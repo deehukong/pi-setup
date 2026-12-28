@@ -1,6 +1,6 @@
 # M8 — audit of managed implementation and milestones
 
-Baseline: `978205d` (M7). [Usage](../README.md#choosing-a-development-workflow) · [M4 evidence](m4-verification.md) · [M5 recovery](m5-verification.md#checkpoints-report-and-operator-action) · [Roadmap](../MILESTONES.md#workflow-roadmap--not-implemented)
+Baseline: `978205d` (M7). [Usage](../README.md#choosing-a-development-workflow) · [M4 evidence](m4-verification.md) · [M5 recovery](m5-verification.md#checkpoints-report-and-operator-action) · [Roadmap](../MILESTONES.md#evidence-for-each-milestone)
 
 ## Scope and findings
 

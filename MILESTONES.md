@@ -1,6 +1,6 @@
 # Pi Setup delivery plan
 
-**M0–M14 are published through `5e41b54`.** The fixes `fdea5af` and [`920361a`](docs/m4-verification.md#post-checkpoint-remediation) supersede the defective checkpoints `0433c6c` and `3f4afd7` respectively. See [M8](#m8--audit-and-consolidate-managed-workflows) for additional findings on the published baseline. M15 is implemented locally. M16 is a design direction only. Approve implementation one milestone at a time. Do not use the live Pi installation as a test fixture.
+**M0–M15 are published through `2784b4a`.** The fixes `fdea5af` and [`920361a`](docs/m4-verification.md#post-checkpoint-remediation) supersede the defective checkpoints `0433c6c` and `3f4afd7` respectively. See [M8](#m8--audit-and-consolidate-managed-workflows) for additional findings on the published baseline. M16 is the final milestone in this plan. Approve implementation one milestone at a time. Do not use the live Pi installation as a test fixture.
 
 ## M0 — Repository foundation
 
@@ -127,13 +127,15 @@ The [CI correction](docs/m13-verification.md#hosted-ci-correction) supplies Go e
 - [x] Run at most two fresh Workers in distinct upstream worktrees. Require observed settlement, matching Git provenance, ownership and exact handoffs before integrating.
 - [x] Check the combined source, obtain a fresh independent review and check again. Exercise overlap, failure, single-use admission and non-resumable status. See [M15 verification](docs/m15-verification.md).
 
-## Workflow roadmap — not implemented
+[All eight hosted jobs passed](https://github.com/deehukong/pi-setup/actions/runs/52405050503) on `2784b4a`.
 
-These are proposed capabilities, **not** installed commands, execution permissions or a promise of specific syntax. Each needs its own design review, implementation approval and acceptance evidence. Keep the existing commands usable throughout.
+## M16 — Launch convenience, compatibility, recovery and release hardening
 
-| Milestone | Proposed scope | Required boundary |
-| --- | --- | --- |
-| M16 | Launch convenience, compatibility, recovery and release hardening | Keep managed execution opt-in. Test upgrades and rollback on disposable systems before offering a new launch mode. |
+- [x] Verify private upgrade, selection, verification refresh and rollback on disposable systems before adding launch convenience.
+- [x] Print a checked interactive recipe for the chosen project, profile and executable. No automatic launch, package change or trust decision.
+- [x] Verify opt-in discovery, recovery compatibility and clean release checkouts. See [M16 evidence](docs/m16-verification.md).
+
+No further milestones, automatic updates, release tags or deployment steps are implied.
 
 ## Evidence for each milestone
 

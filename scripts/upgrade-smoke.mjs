@@ -5,6 +5,7 @@ import {constants,cpSync,existsSync,mkdirSync,mkdtempSync,readFileSync,realpathS
 import {tmpdir} from 'node:os';
 import {delimiter,join,resolve} from 'node:path';
 import {onPath} from '../lib/runtime.mjs';
+import {launchChecks} from './fixtures/launch-check.mjs';
 
 const root = resolve(import.meta.dirname,'..');
 const cache = process.argv[2];
@@ -18,7 +19,7 @@ try {
   const copy = join(home,'cache');
   const stage = join(home,"new runtime's stage");
   for (const path of [bin,repo,temp]) mkdirSync(path);
-  for (const file of ['agents','bin','config','lib','prompts','skills','model-tiers.json','package.json','tiers.mjs']) {
+  for (const file of ['agents','bin','config','extensions','lib','prompts','skills','workflows','model-tiers.json','package.json','tiers.mjs']) {
     cpSync(join(root,file),join(repo,file),{recursive:true});
   }
   cpSync(join(resolve(cache),'_cacache'),join(copy,'_cacache'),{recursive:true,mode:constants.COPYFILE_FICLONE});
@@ -28,9 +29,10 @@ try {
   const env = {HOME:home,PATH:bin,TMPDIR:temp,PI_CODING_AGENT_DIR:dir,PI_OFFLINE:'1',
     npm_config_offline:'true',npm_config_cache:copy,npm_config_globalconfig:join(home,'npmrc'),
     npm_config_update_notifier:'false',npm_config_logs_max:'0',OPENAI_API_KEY:'synthetic-offline-only'};
-  const run = (args,expected=0) => {
+  const run = (args,expected=0,diagnostic) => {
     const proc = spawnSync(process.execPath,args,{env,cwd:home,encoding:'utf8',timeout:180000});
     assert.equal(proc.status,expected,proc.error?.message ?? proc.stdout+proc.stderr);
+    if (diagnostic) assert.match(proc.stderr,diagnostic);
     return proc.stdout;
   };
   const cli = (cmd,args,status) => run([join(repo,'bin/pi-setup.mjs'),cmd,'--agent-dir',dir,...args],status);
@@ -62,7 +64,10 @@ try {
   const extension = join(dir,'npm/node_modules/pi-subagents/bundle/index.js');
   const retained = () => [identity(join(fromBin,'pi')),identity(extension)];
   const original = retained();
+  const launch = launchChecks({repo,env,dir,home});
+  launch.recipe(2); // The synthetic prior manifest cannot enable managed launch.
   writeFileSync(manifest,current);
+  launch.recipe(2); // The active manifest still sees the old executable.
   cli('bootstrap',['--apply'],2); // Normal bootstrap must not upgrade the older executable.
   cli('upgrade',['--check','--stage-dir',stage],1);
   assert(!existsSync(stage));
@@ -79,6 +84,7 @@ try {
   cli('upgrade',['--check','--stage-dir',stage]);
   cli('upgrade',request);
   assert.deepEqual(identity(join(stage,'ready.json')),ready);
+  launch.recipe(2); // Staging does not select or verify a different executable.
   assert.deepEqual(snapshot(),before);
   assert.deepEqual(retained(),original);
 
@@ -86,7 +92,9 @@ try {
   env.PATH = toBin+delimiter+bin;
   assert.equal(run([join(toBin,'pi'),'--version']).trim(),to.pi);
   cli('bootstrap',['--dry-run'],1);
+  launch.recipe(1);
   runtime();
+  launch.recipe(1); // Doctor alone does not refresh a verification receipt.
   assert.deepEqual(snapshot(),before);
   apply();
   cli('bootstrap',['--dry-run']);
@@ -94,7 +102,10 @@ try {
   const migrated = snapshot();
   assert.notEqual(migrated[3],before[3]);
   assert.deepEqual(migrated.slice(0,3),before.slice(0,3));
+  launch.verify(join(toBin,'pi'));
+  assert.deepEqual(snapshot(),migrated);
   env.PATH = bin;
+  launch.recipe(2);
   writeFileSync(manifest,old);
   cli('bootstrap',['--dry-run'],1);
   runtime();
@@ -102,8 +113,19 @@ try {
   cli('bootstrap',['--dry-run']);
   assert.deepEqual(snapshot(),before);
   assert.deepEqual(retained(),original);
+  launch.recipe(2);
   writeFileSync(manifest,current);
   cli('upgrade',['--check','--stage-dir',stage]);
+  // Interactive Pi may update unrelated preferences. A rollback preserves
+  // these; even a changelog marker invalidates the old stage's provenance.
+  const preferences = JSON.stringify({...JSON.parse(before[0]),lastChangelogVersion:to.pi});
+  writeFileSync(join(dir,'settings.json'),preferences);
+  const afterPreference = snapshot();
+  run([join(repo,'bin/pi-setup.mjs'),'upgrade','--agent-dir',dir,'--check','--stage-dir',stage],2,
+    /Stage provenance does not match/);
+  assert.deepEqual(snapshot(),afterPreference);
+  assert.deepEqual(identity(join(stage,'ready.json')),ready);
+  assert.deepEqual(retained(),original);
   console.log(`PASS private upgrade, profile migration and rollback: Pi ${from.pi} -> ${to.pi} -> ${from.pi}, pi-subagents ${from.subagents}; ${process.platform}/${process.arch} Node ${process.versions.node}`);
 } finally {
   rmSync(home,{recursive:true,force:true});

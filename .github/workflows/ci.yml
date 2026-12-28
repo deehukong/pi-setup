@@ -57,7 +57,6 @@ jobs:
           git diff --check HEAD^ HEAD
           npm test
           node --input-type=module -e 'import {checkCiSuite} from "./workflows/gates.mjs"; console.log(await checkCiSuite(process.cwd()))'
-          git diff --exit-code HEAD
       - name: Warm a private, per-job npm cache from the public registry
         if: matrix.lane == 'upstream'
         shell: bash
@@ -91,8 +90,8 @@ jobs:
             exit 1
           fi
           cache="$PI_SETUP_SCRATCH/cache"
-          node scripts/smoke.mjs "$cache"
           node scripts/upgrade-smoke.mjs "$cache"
+          node scripts/smoke.mjs "$cache"
           node scripts/workflow-smoke.mjs "$cache"
           node scripts/workflow-smoke.mjs "$cache" --managed
           node scripts/workflow-smoke.mjs "$cache" --milestone
@@ -105,4 +104,13 @@ jobs:
           python3 -I -B -S --version
           GOTOOLCHAIN=local GOENV=off go version
           node scripts/workflow-smoke.mjs "$cache" --profiles
-          git diff --exit-code HEAD
+      - name: Require a clean checkout, including untracked files
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --quiet HEAD
+          changes=$(git status --porcelain=v1 --untracked-files=all)
+          if [[ -n "$changes" ]]; then
+            echo 'Verification left files in the checkout.' >&2
+            exit 1
+          fi
