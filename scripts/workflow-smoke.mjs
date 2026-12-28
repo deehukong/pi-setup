@@ -1,5 +1,5 @@
-// Opt-in M4/M5 contract tests. Supply a populated npm cache; no live Pi is used.
-// Reproduce: node scripts/workflow-smoke.mjs "$HOME/.npm" [--managed|--milestone]
+// Opt-in workflow contract tests. Supply a populated npm cache; no live Pi is used.
+// Reproduce: node scripts/workflow-smoke.mjs "$HOME/.npm" [--managed|--milestone|--plan]
 import assert from 'node:assert/strict';
 import {spawn, spawnSync} from 'node:child_process';
 import {once} from 'node:events';
@@ -10,14 +10,16 @@ import {onPath} from '../lib/runtime.mjs';
 import {startMockProvider, syntheticSettingsMarker} from './fixtures/workflow-smoke/mock-provider.mjs';
 import {runManagedRpc} from './fixtures/workflow-smoke/managed-rpc.mjs';
 import {prepareMilestone, verifyMilestone} from './fixtures/workflow-smoke/milestone-check.mjs';
+import {verifyPlanning} from './fixtures/workflow-smoke/planning-check.mjs';
 import {digest} from '../workflows/gates.mjs';
 
 const pins = JSON.parse(readFileSync(new URL('../config/dependencies.json', import.meta.url)));
 const fixture = join(import.meta.dirname, 'fixtures/workflow-smoke');
 const [cache, mode, ...extra] = process.argv.slice(2);
-assert(cache && existsSync(join(cache, '_cacache')) && !extra.length && [undefined, '--managed', '--milestone'].includes(mode),
-  'Supply a populated npm cache directory and optionally --managed or --milestone');
-const milestone = mode === '--milestone';
+assert(cache && existsSync(join(cache, '_cacache')) && !extra.length && [undefined, '--managed', '--milestone', '--plan'].includes(mode),
+  'Supply a populated npm cache directory and optionally --managed, --milestone or --plan');
+const planning = mode === '--plan';
+const milestone = mode === '--milestone' || planning;
 const managed = mode === '--managed' || milestone;
 const extension = resolve(import.meta.dirname, '../extensions/implementation.ts');
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'workflow smoke ')));
@@ -55,8 +57,8 @@ try {
     return result.stdout;
   };
   const gates = new URL('../workflows/gates.mjs', import.meta.url).href;
-  const fingerprint = () => JSON.parse(run(process.execPath, ['--input-type=module', '-e',
-    `import {revision} from ${JSON.stringify(gates)}; console.log(JSON.stringify(revision(process.cwd())));`], project));
+  const fingerprint = (cwd=project) => JSON.parse(run(process.execPath, ['--input-type=module', '-e',
+    `import {revision} from ${JSON.stringify(gates)}; console.log(JSON.stringify(revision(process.cwd())));`], cwd));
   run(process.execPath, [npm, 'install', '--offline', '--no-audit', '--no-fund', '--ignore-scripts',
     ...[pins.pi, pins.subagents].map(pin => `${pin.package}@${pin.version}`)], npmRoot);
   const modules = join(npmRoot, 'node_modules');
@@ -69,8 +71,8 @@ try {
   const contractExtension = join(npmRoot, 'scripts/fixtures/workflow-smoke/contract-extension.ts');
   if (managed) {
     copyFileSync(join(fixture, 'managed-check.mjs'), join(project, 'fixture.test.mjs'));
-    if (milestone) prepareMilestone(project);
-    run(git, ['add', 'fixture.test.mjs', ...milestone ? ['.gitignore','milestones/example.json'] : []], project);
+    if (milestone && !planning) prepareMilestone(project);
+    run(git, ['add', 'fixture.test.mjs', ...milestone && !planning ? ['.gitignore','milestones/example.json'] : []], project);
     run(git, ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--quiet', '-m', 'Fixture'], project);
   } else {
     mkdirSync(join(npmRoot, 'scripts/fixtures/workflow-smoke'), {recursive:true});
@@ -87,18 +89,23 @@ try {
     assert.equal(reviewed, fingerprint().revision);
   }});
   const json = (name, value) => writeFileSync(join(agent, name), JSON.stringify(value), {flag:'wx'});
-  json('models.json', {providers:{'workflow-smoke':{
-    baseUrl:provider.baseUrl, api:'openai-completions', apiKey:'synthetic-loopback-only',
+  const models = baseUrl => ({providers:{'workflow-smoke':{
+    baseUrl, api:'openai-completions', apiKey:'synthetic-loopback-only',
     models:['parent', 'child'].map(id => ({id}))
   }}});
-  json('settings.json', {
+  const settings = {
     packages:[`npm:${pins.subagents.package}@${pins.subagents.version}`],
     defaultProvider:'workflow-smoke', defaultModel:'parent',
     subagents:{defaultModel:'workflow-smoke/child'}
-  });
+  };
+  json('settings.json', settings);
+  if (planning) {
+    await verifyPlanning({pi,extension,env,project,agent,fingerprint,models,settings,git,run});
+  }
+  json('models.json', models(provider.baseUrl));
   if (milestone) {
     await verifyMilestone({pi,extension,env,project,agent,provider,fingerprint});
-    console.log(`PASS milestone smoke: Pi ${pins.pi.version} / pi-subagents ${pins.subagents.version} / ${process.platform}/${process.arch} Node ${process.versions.node}`);
+    console.log(`PASS ${planning ? 'planning and ' : ''}milestone smoke: Pi ${pins.pi.version} / pi-subagents ${pins.subagents.version} / ${process.platform}/${process.arch} Node ${process.versions.node}`);
   } else if (managed) {
     const initial = fingerprint();
     const args = {pi, extension, project, env,

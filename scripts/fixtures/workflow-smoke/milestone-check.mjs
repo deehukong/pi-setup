@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {digest} from '../../../workflows/gates.mjs';
 import {runManagedRpc} from './managed-rpc.mjs';
 
-const plan = {version:1, id:'example', tasks:[
+export const plan = {version:1, id:'example', tasks:[
   {id:'first', criterion:'FIXTURE:managed-first Create worker-write.txt.', dependsOn:[], files:['worker-write.txt']},
   {id:'second', criterion:'FIXTURE:managed-second Create z-second.txt.', dependsOn:['first'], files:['z-second.txt']}
 ]};
@@ -27,9 +27,14 @@ export async function verifyMilestone({pi,extension,env,project,agent,provider,f
   const start = fingerprint();
   const invoke = (task,approved,remaining,revision) => runManagedRpc({pi,extension,env,project,
     id:plan.id,task,approved,revision,milestone:{plan,planDigest:digest(manifest),remaining}});
+  // Planning can leave an empty private directory after releasing its claim.
+  const existingRoot = existsSync(root);
+  if (existingRoot) assert.deepEqual(readdirSync(root),[]);
   const declined = await invoke('first',false,2,start.revision);
   assert.match(declined.terminal,/Milestone approval required/);
-  assert(!existsSync(root) && !existsSync(env.WORKFLOW_SMOKE_TEST_LOG));
+  assert.equal(existsSync(root),existingRoot);
+  if (existingRoot) assert.deepEqual(readdirSync(root),[]);
+  assert(!existsSync(env.WORKFLOW_SMOKE_TEST_LOG));
   assert.deepEqual(fingerprint(),start);
   provider.verify('declined');
 

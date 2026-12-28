@@ -5,11 +5,14 @@ import {createRequire} from 'node:module';
 import {join, sep} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 import {CONFIG_DIR_NAME, VERSION, getAgentDir, type ExtensionAPI, type ExtensionContext} from '@earendil-works/pi-coding-agent';
+import {isKeyRepeat, truncateToWidth, visibleWidth} from '@earendil-works/pi-tui';
+import {usesCheckout} from '../lib/packages.mjs';
 import {readLocal, targetDirectory} from '../lib/transactions.mjs';
 import {digest} from '../workflows/gates.mjs';
 import {ChildNotDispatchedError, childSpec, implement} from '../workflows/implementation.mjs';
 import {milestone} from '../workflows/milestone.mjs';
 import {maxCorrections} from '../workflows/milestone-state.mjs';
+import {plan, plannerSpec} from '../workflows/planning.mjs';
 import {correlateWorkflow, isRunId, readWorkflowArtifact, requireEvidence, verifiedChild, workflowRpc} from './workflow-rpc.mjs';
 
 function configJson(read:() => string, label:string) {
@@ -24,10 +27,11 @@ function diagnostic(error:unknown, fallback:string) {
 const pins = configJson(() => readFileSync(new URL('../config/dependencies.json', import.meta.url), 'utf8'), 'dependency pins');
 const dispatchEntry = 'pi-setup.implementation-dispatch';
 const stageMs = 15 * 60 * 1000;
-const readTools = ['read', 'grep', 'find', 'ls', 'contact_supervisor'];
-const roleTools = {worker:[...readTools, 'bash', 'edit', 'write'], reviewer:[...readTools, 'watchdog_diff']};
+const plannerTools = ['read', 'grep', 'find', 'ls'];
+const readTools = [...plannerTools, 'contact_supervisor'];
+const roleTools = {worker:[...readTools, 'bash', 'edit', 'write'], reviewer:[...readTools, 'watchdog_diff'], planner:plannerTools};
 type Role = keyof typeof roleTools;
-type Spec = ReturnType<typeof childSpec> & {agent:Role};
+type Spec = {key:string, agent:Role, task:string, outputSchema:object};
 type RoleApproval = Awaited<ReturnType<typeof preflight>>;
 
 async function pinnedApis(pi: ExtensionAPI, agentDir: string) {
@@ -73,18 +77,29 @@ function requireLocalRole(apis: APIs, pi: ExtensionAPI, ctx: ExtensionContext, r
   let effective;
   try { effective = pi.getSettings(); }
   catch { throw new Error('Cannot read Pi settings for managed preflight'); }
-  for (const settings of [effective, ...files.map(file => configJson(() => readLocal(file) ?? '{}', 'Pi settings for managed preflight'))]) {
+  const settingsFiles = files.map(file => configJson(() => readLocal(file) ?? '{}', 'Pi settings for managed preflight'));
+  for (const settings of [effective, ...settingsFiles]) {
     const subagents = settings?.subagents;
     const overrides = [subagents?.agentOverrides, ...Object.values(subagents?.agentOverridesByProvider ?? {})];
     requireEvidence(overrides.every(item => item?.[role]?.machine === undefined || item[role].machine === false),
       `Machine placement is not supported for managed ${role}`);
+    if (role === 'planner') {
+      requireEvidence(overrides.every(item => Object.keys(item?.planner ?? {}).every(key =>
+        ['model', 'thinking', 'defaultProvider', 'fast', 'machine'].includes(key))), 'Unexpected managed Planner override');
+    }
+  }
+  if (role === 'planner') {
+    const checkout = realpathSync.native(new URL('..', import.meta.url));
+    requireEvidence(usesCheckout(settingsFiles[0]?.packages, apis.agentDir, checkout),
+      'Register this Pi Setup checkout as a user package to use its managed Planner');
+    return join(checkout, 'agents', 'planner.md');
   }
 }
 
 async function preflight(apis: APIs, pi: ExtensionAPI, ctx: ExtensionContext, spec: Spec): Promise<{
   definitionDigest:string, launchContractDigest:string, model:{provider:string, model:string}, selection:string, thinking:string | undefined
 }> {
-  requireLocalRole(apis, pi, ctx, spec.agent);
+  const plannerPath = requireLocalRole(apis, pi, ctx, spec.agent);
   const sessionId = ctx.sessionManager.getSessionId();
   const availableModels = ctx.modelRegistry.getAvailable();
   const result = await apis.resolveSubagentLaunchContract({
@@ -95,15 +110,20 @@ async function preflight(apis: APIs, pi: ExtensionAPI, ctx: ExtensionContext, sp
     knownProviders:() => ctx.modelRegistry.getAll().map(model => model.provider),
     capabilityCeiling:apis.resolveCurrentSubagentCapabilityCeiling(sessionId)
   }).catch(() => { throw new Error(`Cannot resolve managed ${spec.agent} preflight`); });
-  if (!result.ok) throw new Error(`Cannot preflight built-in ${spec.agent} (${result.code})`);
+  if (!result.ok) throw new Error(`Cannot preflight ${plannerPath ? 'package' : 'built-in'} ${spec.agent} (${result.code})`);
   const {agent, context, tools, skills, model, thinking, launchContractDigest, protocol, diagnostics} = result.contract;
   // Actual session paths come from native launch, not a preflight projection.
   requireEvidence(!diagnostics.some(({severity,message}: {severity:string,message:string}) =>
     severity === 'host-required' && !message.startsWith('No sessionRoot/sessionDir was supplied;')),
     `Incomplete ${spec.agent} launch preflight`);
-  requireEvidence(agent.name === spec.agent && agent.source === 'builtin' && agent.shadowedCandidates.length === 0 &&
-    realpathSync.native(agent.filePath) === join(apis.packageDir, 'agents', `${spec.agent}.md`) &&
+  requireEvidence(agent.name === spec.agent && agent.source === (plannerPath ? 'package' : 'builtin') &&
+    agent.shadowedCandidates.length === 0 &&
+    realpathSync.native(agent.filePath) === (plannerPath ?? join(apis.packageDir, 'agents', `${spec.agent}.md`)) &&
     protocol.packageVersion === pins.subagents.version, `Unexpected ${spec.agent} agent origin`);
+  if (plannerPath) {
+    requireEvidence(result.contract.systemPromptMode === 'replace' && result.contract.inheritProjectContext &&
+      !result.contract.inheritGlobalContext && !result.contract.inheritSkills, 'Unsafe managed Planner context');
+  }
   const role = roleTools[spec.agent];
   const matches = (actual: string[], expected: string[]) =>
     actual.length === expected.length && new Set(actual).size === actual.length && actual.every(name => expected.includes(name));
@@ -121,9 +141,9 @@ async function preflight(apis: APIs, pi: ExtensionAPI, ctx: ExtensionContext, sp
   return {definitionDigest:agent.definitionDigest, launchContractDigest, model:{provider:selected.provider, model:selected.id}, selection:model, thinking};
 }
 
-async function launchStage({apis, pi, ctx, spec, approved, signal, completionEvent, trackDispatch}: {
+async function launchStage({apis, pi, ctx, spec, approved, signal, completionEvent, trackDispatch, assertSession}: {
   apis:APIs, pi:ExtensionAPI, ctx:ExtensionContext, spec:Spec, approved:RoleApproval, signal:AbortSignal,
-  completionEvent:string, trackDispatch:(requestId:string, runId?:string) => void
+  completionEvent:string, trackDispatch:(requestId:string, runId?:string) => void, assertSession?:() => void
 }) {
   let runId: string | undefined;
   let mayHaveSent = false;
@@ -131,6 +151,7 @@ async function launchStage({apis, pi, ctx, spec, approved, signal, completionEve
   let dispose = () => {};
   let unsubscribe = () => {};
   try {
+    assertSession?.();
     const sessionFile = ctx.sessionManager.getSessionFile();
     const sessionId = ctx.sessionManager.getSessionId();
     const cwd = ctx.cwd;
@@ -163,6 +184,7 @@ async function launchStage({apis, pi, ctx, spec, approved, signal, completionEve
     });
     const launch = await workflowRpc(pi, 'spawn', {workflow:name, cwd, agentScope:'user', async:true,
       mission:false, options:{timeoutMs:stageMs, artifactDir:'temp'}}, {signal, requestId, beforeEmit:() => {
+      assertSession?.();
       trackDispatch(requestId);
       // Even emit() throwing does not prove none of its listeners saw the RPC.
       mayHaveSent = true;
@@ -207,7 +229,8 @@ async function launchStage({apis, pi, ctx, spec, approved, signal, completionEve
     // Stop is acknowledgement only. Never turn uncertainty into success or
     // release the core's project claim, even when this request is accepted.
     if (runId) await workflowRpc(pi, 'stop', {id:runId}, {timeout:2000}).catch(() => {});
-    ctx.ui.notify(`Managed child blocked${runId ? ` (${runId})` : ''}: ${diagnostic(error,'Invalid child evidence')}`, 'error');
+    const detail = assertSession ? planningDiagnostic(error, 'Invalid child evidence') : diagnostic(error,'Invalid child evidence');
+    ctx.ui.notify(`Managed child blocked${runId ? ` (${runId})` : ''}: ${detail}`, 'error');
     if (!mayHaveSent) throw new ChildNotDispatchedError();
     throw new Error('Managed child settlement is not established');
   } finally {
@@ -215,6 +238,97 @@ async function launchStage({apis, pi, ctx, spec, approved, signal, completionEve
     dispose();
     cap?.dispose();
   }
+}
+
+function planningDisplay(text:string) {
+  return text.replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu, char =>
+    char === '\n' ? char : `\\u{${char.codePointAt(0)!.toString(16)}}`);
+}
+
+function planningDiagnostic(error:unknown, fallback:string) {
+  return error instanceof Error && !('code' in error) ? planningDisplay(diagnostic(error, fallback)).slice(0, 500) : fallback;
+}
+
+// Wrap without dropping spaces or the final empty line. The reviewed string
+// stays immutable; paging changes only the rows shown in the terminal.
+function planningPreviewRows(text:string, width:number) {
+  const segmenter = new Intl.Segmenter();
+  const rows:string[] = [];
+  for (const line of text.split('\n')) {
+    let row = '', columns = 0;
+    for (const {segment} of segmenter.segment(line)) {
+      const next = visibleWidth(segment);
+      if (columns + next > width) { rows.push(row); row = ''; columns = 0; }
+      row += segment;
+      columns += next;
+    }
+    rows.push(row);
+  }
+  return rows;
+}
+
+const planningDialogMs = 120000;
+
+async function previewPlanning(ctx:ExtensionContext, signal:AbortSignal, title:string, text:string, kind:'permission'|'question') {
+  const previewSignal = AbortSignal.any([signal, AbortSignal.timeout(planningDialogMs)]);
+  if (previewSignal.aborted) return false;
+  const reviewed = await ctx.ui.custom<boolean>((tui, theme, keybindings, done) => {
+    let page = 0, columns = 0, pageSize = 0, rows:string[] = [];
+    let shown = false, terminalColumns = 0, terminalRows = 0;
+    const finish = (result:boolean) => {
+      previewSignal.removeEventListener('abort', cancel);
+      done(result);
+    };
+    const cancel = () => finish(false);
+    previewSignal.addEventListener('abort', cancel, {once:true});
+    const hint = (key:Parameters<typeof keybindings.getKeys>[0], action:string) =>
+      `${keybindings.getKeys(key).join('/')}: ${action}`;
+    return {
+      render(width) {
+        terminalColumns = tui.terminal.columns;
+        terminalRows = tui.terminal.rows;
+        const size = Math.min(12, terminalRows - 9);
+        shown = width >= 32 && size >= 1;
+        if (!shown) {
+          pageSize = 0;
+          return [truncateToWidth('Enlarge the terminal, or cancel.', width)];
+        }
+        if (width !== columns) rows = planningPreviewRows(text, width);
+        if (width !== columns || size !== pageSize) { page = 0; columns = width; pageSize = size; }
+        const count = Math.ceil(rows.length / pageSize);
+        return [theme.bold(truncateToWidth(`${page + 1}/${count} ${title}`, width)),
+          ...rows.slice(page * pageSize, (page + 1) * pageSize),
+          truncateToWidth(hint('tui.select.confirm', page + 1 === count ? 'continue' : 'next'), width),
+          truncateToWidth(`${hint('tui.select.up', 'back')} · ${hint('tui.select.cancel', 'cancel')}`, width)];
+      },
+      handleInput(input) {
+        if (keybindings.matches(input, 'tui.select.cancel')) return cancel();
+        // Do not advance past a page that hasn't rendered, even if input is buffered.
+        if (!shown || isKeyRepeat(input) || terminalColumns !== tui.terminal.columns || terminalRows !== tui.terminal.rows) return;
+        if (keybindings.matches(input, 'tui.select.up')) page = Math.max(0, page - 1);
+        else if (keybindings.matches(input, 'tui.select.confirm')) {
+          if ((page + 1) * pageSize >= rows.length) return finish(true);
+          page++;
+        } else return;
+        shown = false;
+        tui.requestRender();
+      },
+      invalidate() { shown = false; },
+      dispose() { previewSignal.removeEventListener('abort', cancel); }
+    };
+  }, {blocked:{kind,message:title}});
+  return reviewed === true && !previewSignal.aborted;
+}
+
+async function confirmPlanning(ctx:ExtensionContext, signal:AbortSignal, title:string, preview:string, action:string) {
+  signal.throwIfAborted();
+  if (ctx.mode === 'tui') {
+    // Native confirm has no scrolling; review every page before a separate
+    // permission prompt whose default option cancels.
+    if (!await previewPlanning(ctx, signal, title, preview, 'permission')) return false;
+    return await ctx.ui.select(title, ['Cancel', action], {signal, timeout:planningDialogMs, blockedKind:'permission'}) === action;
+  }
+  return ctx.ui.confirm(title, preview, {signal, timeout:planningDialogMs});
 }
 
 export default function implementationExtension(pi: ExtensionAPI) {
@@ -258,8 +372,8 @@ export default function implementationExtension(pi: ExtensionAPI) {
   pi.on('agent_settled', () => { managedWake = false; });
   pi.on('tool_call', () => busy || pending.size || managedWake ? {block:true, reason:'Managed implementation owns this transition'} : undefined);
 
-  // Both entry points share the same session guard, preflight and native launcher.
-  async function execute(args:string, ctx:ExtensionContext, mode:'implementation'|'milestone') {
+  // All managed entry points share the session guard, preflight and native launcher.
+  async function execute(args:string, ctx:ExtensionContext, mode:'implementation'|'milestone'|'planning') {
     const label = `Managed ${mode}`;
     if (busy) { ctx.ui.notify(`${label} blocked: A managed command is already active.`, 'error'); return; }
     if (pending.size) {
@@ -269,17 +383,33 @@ export default function implementationExtension(pi: ExtensionAPI) {
     busy = true;
     const {signal} = lifetime;
     try {
-      requireEvidence(ctx.hasUI && (ctx.mode === 'tui' || ctx.mode === 'rpc'), 'Managed implementation requires an interactive confirmation');
+      requireEvidence(ctx.hasUI && (ctx.mode === 'tui' || ctx.mode === 'rpc'),
+        `${mode === 'planning' ? label : 'Managed implementation'} requires an interactive confirmation`);
       requireEvidence(ctx.isIdle() && ctx.isProjectTrusted() && realpathSync.native(ctx.cwd) === ctx.cwd &&
         ctx.sessionManager.getSessionFile(), 'Use an idle, persisted Pi session at the trusted canonical Git project root');
-      const match = /^([a-z0-9][a-z0-9_-]{0,63})\s+([\s\S]+)$/.exec(args.trim());
-      if (mode === 'milestone') {
+      const input = args.trim();
+      const match = /^([a-z0-9][a-z0-9_-]{0,63})\s+([\s\S]+)$/.exec(input);
+      if (mode === 'planning') {
+        requireEvidence(input && Buffer.byteLength(input) <= 4000 && !/[\p{C}\p{Zl}\p{Zp}]/u.test(args),
+          'Usage: /pi-plan <single-line goal, max 4000 UTF-8 bytes>');
+      } else if (mode === 'milestone') {
         requireEvidence(match && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(match[2]), 'Usage: /pi-milestone <milestone-id> <next-task-id>');
       } else {
         requireEvidence(match && match[2].length <= 4000 && !/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(match[2]),
           'Usage: /pi-implement <task-id> <requirements, max 4000 characters>');
       }
-      const [,id,task] = match!;
+      const [,id,task] = match ?? [];
+      const cwd = ctx.cwd;
+      const assertSession = mode === 'planning' ? (() => {
+        const sessionId = ctx.sessionManager.getSessionId();
+        const sessionFile = ctx.sessionManager.getSessionFile();
+        return () => {
+          signal.throwIfAborted();
+          requireEvidence(lifetime.signal === signal && ctx.isProjectTrusted() && ctx.cwd === cwd &&
+            realpathSync.native(cwd) === cwd && ctx.sessionManager.getSessionId() === sessionId &&
+            ctx.sessionManager.getSessionFile() === sessionFile, 'Planning session or project root changed');
+        };
+      })() : undefined;
       const agentDir = targetDirectory(getAgentDir());
       const apis = await pinnedApis(pi, agentDir);
       const ping = await workflowRpc(pi, 'ping', {}, {signal});
@@ -287,13 +417,68 @@ export default function implementationExtension(pi: ExtensionAPI) {
       requireEvidence(ping.success && completionEvent === 'subagent:async-complete' && ping.data.capabilities?.processTerminalProof?.version === 1,
         'Required workflow lifecycle capabilities are unavailable');
       const approved = new Map<Role, RoleApproval>();
-      for (const role of Object.keys(roleTools) as Role[]) {
+      const roles:Role[] = mode === 'planning' ? ['planner', 'reviewer'] : ['worker', 'reviewer'];
+      for (const role of roles) {
+        assertSession?.();
+        const spec = (role === 'planner' ? plannerSpec('preflight', input) :
+          childSpec(role, 'preflight', mode === 'planning' ? input : task)) as Spec;
         const cap = restrict(apis, ctx.sessionManager.getSessionId(), role);
-        try { approved.set(role, await preflight(apis, pi, ctx, childSpec(role, 'preflight', task) as Spec)); }
+        try { approved.set(role, await preflight(apis, pi, ctx, spec)); }
         finally { cap.dispose(); }
       }
-      const common = {cwd:ctx.cwd, agentDir, id, signal,
-        launch:(spec: Spec) => launchStage({apis, pi, ctx, spec, approved:approved.get(spec.agent)!, signal, completionEvent, trackDispatch})};
+      const launch = (spec: Spec) => {
+        const approval = approved.get(spec.agent);
+        requireEvidence(approval, 'Managed child was not approved');
+        return launchStage({apis, pi, ctx, spec, approved:approval!, signal, completionEvent, trackDispatch, assertSession});
+      };
+      if (assertSession) {
+        const result = await plan({cwd, agentDir, goal:input, signal, launch, assertSession,
+          confirm: facts => {
+            assertSession();
+            return confirmPlanning(ctx, signal, 'Approve managed planning?', [
+              `Directory: ${planningDisplay(facts.cwd)}`, `Revision: ${facts.revision}`, `Goal:\n${facts.goal}`,
+              'Only a read-only Planner and a fresh read-only Reviewer may run. No Worker, tests or project writes are authorized by this confirmation.',
+              'Model calls, including native parent notifications, can incur charges. Pi, pi-subagents and the model providers may receive and retain your goal, any answers, relevant project files, and the draft. Do not include secrets.',
+              'Saving requires separate consent. Nothing will be staged, committed, published or executed.'
+            ].join('\n\n'), 'Launch read-only planning and review');
+          },
+          clarify: async ({question, round}) => {
+            assertSession();
+            const title = `Planning question ${round}`;
+            const disclosure = 'Submitting shares your answer with the Planner in a fresh run.';
+            const text = planningDisplay(question);
+            if (ctx.mode === 'tui' && !await previewPlanning(ctx, signal, title, `${text}\n\n${disclosure}`, 'question')) return;
+            assertSession();
+            return ctx.ui.input(ctx.mode === 'tui' ? `${title}: ${disclosure}` : `${title}: ${text}\n${disclosure}`,
+              'Answer, or cancel', {signal, timeout:planningDialogMs});
+          },
+          confirmSave: facts => {
+            assertSession();
+            requireEvidence(planningDisplay(facts.text) === facts.text, 'Draft contains text unsafe to display exactly');
+            return confirmPlanning(ctx, signal, 'Save reviewed milestone draft?', [
+              `Directory: ${planningDisplay(facts.cwd)}`, `Create: ${facts.manifest} (never overwrite)`,
+              `Revision: ${facts.revision}`, `SHA-256: ${facts.planDigest}`,
+              `Summary: ${planningDisplay(facts.summary)}`,
+              `Verified sources: ${JSON.stringify(facts.sources)}`,
+              facts.needsIgnore ? `Before execution, add a Git ignore rule for ${facts.report} manually.` :
+                `Before execution, keep ${facts.report} Git-ignored, absent and untracked.`,
+              'Review and commit the draft manually before any execution. Saving creates only the displayed manifest and the milestones/ directory if missing; it does not edit ignore rules, create a report, stage, commit or execute anything.',
+              `Exact draft (${facts.bytes} UTF-8 bytes, including final newline):\n${facts.text}`
+            ].join('\n\n'), 'Save only the exact reviewed draft');
+          }});
+        const detail = result.phase === 'saved' ? [
+          `${result.manifest} (${result.planDigest}); review and commit it manually.`,
+          result.needsIgnore ? `Add a Git ignore rule for ${result.report} before execution.` :
+            `Keep ${result.report} ignored, absent and untracked.`,
+          result.modeWarning,
+          `Once the prerequisites are met, use /pi-milestone ${result.id} ${result.firstTask} to request the first task. No task was run.`
+        ].filter(Boolean).join(' ') :
+          result.phase === 'blocked' ? planningDisplay(result.message ?? result.reason ?? 'Invalid planning evidence').slice(0, 500) :
+          result.phase === 'preview' ? 'Reviewed draft was not saved.' : 'No draft was saved.';
+        ctx.ui.notify(`${label} ${result.phase}: ${detail}`, result.phase === 'blocked' ? 'warning' : 'info');
+        return;
+      }
+      const common = {cwd:ctx.cwd, agentDir, id, signal, launch};
       const confirm = (facts:{revision:string,maxReviewBytes:number}, scope:string[], details:string) => {
         signal.throwIfAborted();
         return ctx.ui.confirm(`Approve managed ${mode}?`, [
@@ -320,7 +505,9 @@ export default function implementationExtension(pi: ExtensionAPI) {
           `${label} blocked: ${id} (${result.reason})`, result.phase === 'approved' ? 'info' : 'warning');
       }
     } catch (error) {
-      ctx.ui.notify(`${label} blocked: ${diagnostic(error,'Invalid managed input or evidence')}`, 'error');
+      const detail = mode === 'planning' ? planningDiagnostic(error, 'Invalid planning input or evidence') :
+        diagnostic(error,'Invalid managed input or evidence');
+      ctx.ui.notify(`${label} blocked: ${detail}`, 'error');
     } finally {
       busy = false;
     }
@@ -329,4 +516,6 @@ export default function implementationExtension(pi: ExtensionAPI) {
     handler:(args,ctx) => execute(args,ctx,'implementation')});
   pi.registerCommand('pi-milestone', {description:'Confirm the next serial task in a committed milestone plan',
     handler:(args,ctx) => execute(args,ctx,'milestone')});
+  pi.registerCommand('pi-plan', {description:'Draft and independently review a milestone plan without executing it',
+    handler:(args,ctx) => execute(args,ctx,'planning')});
 }

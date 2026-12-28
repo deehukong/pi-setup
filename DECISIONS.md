@@ -31,7 +31,8 @@ Approved for the Pi Setup roadmap. Approval of the design is distinct from permi
 | --- | --- | --- |
 | D21 | Share checks, not execution authority. | M4 and M5 use the same Git observations, Worker/test/Reviewer transition and native evidence reader. Keep single-use task IDs distinct from serial milestone receipts and their shared correction budget. No new scheduler or state format in M8. |
 | D22 | Reject ambiguous evidence before authorizing more work. | A changed Git reference or index flag, intent-to-add entry, malformed test diagnostic or duplicate JSON member cannot establish a trustworthy transition. Interrupted checks retain the project claim; only ordinary validated failures qualify for correction. |
-| D23 | Separate planning, inspection and execution. | [M9–M16](MILESTONES.md#workflow-roadmap--not-implemented) are direction only. A plan, native run status, saved report or prior consent is not permission to edit, resume, spend or publish. Each new entry point needs explicit admission and verification. |
+| D23 | Separate planning, inspection and execution. | A plan, native run status, saved report or prior consent is not permission to edit, resume, spend or publish. Each new entry point needs explicit admission and verification. |
+| D24 | Draft one M5 milestone at a time. | Share the v1 grammar. Clarify scope instead of dropping requirements or introducing cross-plan execution. A fresh Reviewer approves the exact proposal, not its implementation. Saving requires a separate human choice and can only create a new manifest. |
 
 ## Risks to validate before expanding scope
 

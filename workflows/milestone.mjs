@@ -1,112 +1,20 @@
 // One explicitly named task per invocation. Child execution and evidence
 // correlation remain the native adapter's responsibility, just as in M4.
-import {lstatSync,readdirSync,writeFileSync} from 'node:fs';
+import {lstatSync,writeFileSync} from 'node:fs';
 import {dirname,isAbsolute,join} from 'node:path';
-import {DuplicateJsonMemberError,parseUniqueJson} from '../lib/json.mjs';
 import {readLocal} from '../lib/transactions.mjs';
 import {CheckInterruptedError,digest,ignoredPaths,maxReviewBytes,revision,sameGitIdentity} from './gates.mjs';
 import {ChildNotDispatchedError,UncertainChildEvidenceError,claimImplementationProject,dispatchImplementationChild,
   implementationAttempt,implementationProjectRoot} from './implementation.mjs';
+import {AdmissionError,admit,loadPlan,milestoneId,projectFile,validateOwnedPaths} from './milestone-plan.mjs';
 import {MilestoneCheckpointError,exactKeys,flushDirectory,maxCorrections,milestoneCheckpoint} from './milestone-state.mjs';
 
-const token = value => typeof value==='string' && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(value);
-const fold = text => text.normalize('NFC').toLowerCase();
-const manifestLimit = 24*1024;
-class AdmissionError extends Error {}
 class TaskBoundaryError extends Error {
   constructor(reason) { super(reason); this.reason = reason; }
 }
-function admit(ok,message) { if (!ok) throw new AdmissionError(message); }
-
-function validatePlan(plan,id) {
-  admit(exactKeys(plan,'version','id','tasks') && plan.version===1 && plan.id===id &&
-    Array.isArray(plan.tasks) && plan.tasks.length>0 && plan.tasks.length<=32,'Invalid milestone plan');
-  const earlier = new Set();
-  const paths = new Map();
-  let files = 0;
-  for (const task of plan.tasks) {
-    admit(exactKeys(task,'id','criterion','dependsOn','files') && token(task.id) && !earlier.has(task.id) &&
-      typeof task.criterion==='string' && task.criterion.trim() && Buffer.byteLength(task.criterion)<=1000 &&
-      !/[\p{C}\p{Zl}\p{Zp}]/u.test(task.criterion) && Array.isArray(task.dependsOn) &&
-      new Set(task.dependsOn).size===task.dependsOn.length && task.dependsOn.every(id=>earlier.has(id)) &&
-      Array.isArray(task.files) && task.files.length>0 && (files+=task.files.length)<=128,'Invalid milestone task');
-    earlier.add(task.id);
-    for (const file of task.files) {
-      admit(typeof file==='string' && file.length<=240,'Invalid owned path');
-      const parts = file.split('/');
-      admit(parts.every(part=>/^[A-Za-z0-9._-]+$/.test(part) && !part.endsWith('.') &&
-        !['.git','.pi'].includes(fold(part))) && fold(parts[0])!=='milestones','Invalid owned path');
-      addOwnedPath(parts,paths);
-    }
-  }
-  return paths;
-}
-
-function* pathPrefixes(parts) {
-  let name = '';
-  for (let i=0;i<parts.length;i++) {
-    name += (i ? '/' : '')+parts[i];
-    yield [name,i===parts.length-1];
-  }
-}
-
-function addOwnedPath(parts,paths) {
-  for (const [name,leaf] of pathPrefixes(parts)) {
-    const alias = fold(name), prior = paths.get(alias);
-    admit(!prior || !leaf && !prior.leaf && prior.name===name,'Overlapping or aliased owned paths');
-    paths.set(alias,{name,leaf});
-  }
-}
-
-// Look at the actual directory spellings too, including ignored entries that
-// are intentionally absent from the Git evidence inventory.
-function projectFile(cwd,name,directories) {
-  const parts = name.split('/');
-  let dir = cwd;
-  for (let i=0;i<parts.length;i++) {
-    const part = parts[i];
-    if (!directories.has(dir)) {
-      const aliases = new Map();
-      for (const entry of readdirSync(dir)) {
-        const key = fold(entry);
-        aliases.set(key,aliases.has(key) ? null : entry);
-      }
-      directories.set(dir,aliases);
-    }
-    const spelling = directories.get(dir).get(fold(part));
-    if (spelling===undefined) return;
-    admit(spelling===part,'Aliased milestone path');
-    dir = join(dir,part);
-    const info = lstatSync(dir);
-    if (i===parts.length-1) {
-      admit(info.isFile() && info.nlink===1,'Unsafe milestone file or link');
-      return info;
-    }
-    admit(info.isDirectory(),'Unsafe milestone directory or link');
-  }
-}
-
-function parseManifest(text) {
-  try { return parseUniqueJson(text); }
-  catch (error) {
-    throw new AdmissionError(error instanceof DuplicateJsonMemberError ? 'Duplicate milestone JSON member' : 'Invalid milestone JSON');
-  }
-}
-
-function loadPlan(cwd,id) {
-  const manifest = `milestones/${id}.json`;
-  const info = projectFile(cwd,manifest,new Map());
-  admit(info && info.size<=manifestLimit,'Missing or oversized milestone manifest');
-  const text = readLocal(join(cwd,manifest));
-  admit(typeof text==='string' && Buffer.byteLength(text)<=manifestLimit,'Invalid milestone manifest');
-  const plan = parseManifest(text);
-  const ownership = validatePlan(plan,id);
-  return {plan,planDigest:digest(text),manifest,report:`milestones/${id}.report.json`,
-    ownership,owned:plan.tasks.flatMap(task=>task.files)};
-}
 
 function workspace(cwd,input,{review=false,published=false}={}) {
-  const {manifest,report,planDigest,owned,ownership} = input;
+  const {manifest,report,planDigest,owned} = input;
   const now = revision(cwd,{review,inventory:true});
   const paths = new Map();
   projectFile(cwd,manifest,paths);
@@ -115,14 +23,7 @@ function workspace(cwd,input,{review=false,published=false}={}) {
   admit(Boolean(projectFile(cwd,report,paths))===published && !now.files.has(report),'Milestone report must be absent and untracked before publication');
   const ignored = ignoredPaths(cwd,[...owned,report]);
   admit(ignored.has(report),'Milestone report destination must already be Git-ignored');
-  for (const file of owned) {
-    admit(!ignored.has(file),'Owned files must not be Git-ignored');
-    projectFile(cwd,file,paths);
-  }
-  for (const name of now.files.keys()) for (const [part,leaf] of pathPrefixes(name.split('/'))) {
-    const owner = ownership.get(fold(part));
-    admit(!owner || owner.name===part && owner.leaf===leaf,'Owned path aliases tracked or working files');
-  }
+  validateOwnedPaths(cwd,input,now,ignored,paths);
   return now;
 }
 
@@ -177,7 +78,7 @@ export async function milestone(options) {
   admit((exactKeys(options,...required) || exactKeys(options,...required,'signal')), 'Invalid milestone options');
   const {cwd,agentDir,id,taskId,confirm,launch,signal} = options;
   admit(typeof cwd==='string' && isAbsolute(cwd) && typeof agentDir==='string' && isAbsolute(agentDir) &&
-    token(id) && token(taskId) && typeof confirm==='function' && typeof launch==='function' &&
+    milestoneId(id) && milestoneId(taskId) && typeof confirm==='function' && typeof launch==='function' &&
     (signal===undefined || signal instanceof AbortSignal),'Invalid milestone options');
   admit(!signal?.aborted,'Milestone interrupted before admission');
   let root,input,preview,initial;

@@ -85,4 +85,5 @@ jobs:
           node scripts/workflow-smoke.mjs "$cache"
           node scripts/workflow-smoke.mjs "$cache" --managed
           node scripts/workflow-smoke.mjs "$cache" --milestone
+          node scripts/workflow-smoke.mjs "$cache" --plan
           git diff --exit-code HEAD

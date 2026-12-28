@@ -1,6 +1,6 @@
 # Pi Setup delivery plan
 
-**M0–M7 are published through `978205d`.** The fixes `fdea5af` and [`920361a`](docs/m4-verification.md#post-checkpoint-remediation) supersede the defective checkpoints `0433c6c` and `3f4afd7` respectively. See [M8](#m8--audit-and-consolidate-managed-workflows) for additional findings on the published baseline. M9–M16 are a design direction only. Approve implementation one milestone at a time. Do not use the live Pi installation as a test fixture.
+**M0–M8 are published through `72065ca`.** The fixes `fdea5af` and [`920361a`](docs/m4-verification.md#post-checkpoint-remediation) supersede the defective checkpoints `0433c6c` and `3f4afd7` respectively. See [M8](#m8--audit-and-consolidate-managed-workflows) for additional findings on the published baseline. M9 is implemented locally. M10–M16 are a design direction only. Approve implementation one milestone at a time. Do not use the live Pi installation as a test fixture.
 
 ## M0 — Repository foundation
 
@@ -71,13 +71,20 @@ See [M7 evidence and scope](docs/m7-verification.md) and [release and recovery g
 - [x] Close confirmed evidence and interruption gaps, share checks where their semantics match, and preserve existing command, permission and checkpoint boundaries.
 - [x] Record baseline and regression evidence, compatibility, operator guidance, limits and the independent baseline findings. See [M8 audit](docs/m8-verification.md).
 
+The [M8 hosted matrix](https://github.com/deehukong/pi-setup/actions/runs/52221439007) passed all eight jobs on `72065ca`.
+
+## M9 — Draft and independently review a milestone
+
+- [x] Add opt-in `/pi-plan <goal>` with planning consent, bounded clarification and a fresh read-only package Planner.
+- [x] Share the M5 v1 grammar and path checks. Bind independent Reviewer approval to the exact draft, scope and project baseline.
+- [x] Preview the complete draft and require separate permission to create a new manifest. No Worker, project tests, automatic execution or publication. See [M9 evidence and limitations](docs/m9-verification.md).
+
 ## Workflow roadmap — not implemented
 
 These are proposed capabilities, **not** installed commands, execution permissions or a promise of specific syntax. Each needs its own design review, implementation approval and acceptance evidence. Keep the existing commands usable throughout.
 
 | Milestone | Proposed scope | Required boundary |
 | --- | --- | --- |
-| M9 | `/pi-plan`: turn a goal into ordered tasks and a draft manifest | Use the read-only Planner; validate against the execution grammar. Preview edits and protect existing documents. Planning does not authorize writing, committing or executing. |
 | M10 | `/pi-status`, `/pi-resume`, `/pi-help`: inspect progress and continue eligible work | Read and redact existing evidence. Resume only via normal confirmation at a verified boundary; no new journal, claim clearing or replay of uncertain work. |
 | M11 | `/pi-verify`, `/pi-review`: standalone checks and independent review | Reuse the same fixed gate, fresh read-only Reviewer and revision checks. A standalone result is not implementation approval. |
 | M12 | `/pi-audit`, `/pi-revise`: assess project-wide gaps and correct selected findings | Audit read-only; separate verified findings from assumptions. Bind approved corrections to the observed revision and retain retry history. |

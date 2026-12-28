@@ -30,6 +30,10 @@ Bootstrap stores hashes of the individual package sources it creates under `<tar
 
 Package installs are external steps, not part of the tier rollback journal. Existing settings are backed up under `pi-setup/backup-packages-*`. If interrupted, inspect the settings and installed versions, use tier recovery for an abandoned lock, then preview and resume. An install interrupted before its source hash is saved may appear as an unowned match. Never overwrite later changes from a backup. A committed `ownership.json` means tier writes completed, not that bootstrap verification passed. Bootstrap records its verified fingerprint only after the fresh runtime passes. The fingerprint includes Pi and extension file identities. A failed approved catalog or runtime recheck marks previous success pending; doctor does not write that record. Resolve runtime errors and rerun bootstrap.
 
+## Managed planning
+
+M9 requires no settings migration. The [planning command](../README.md#managed-planning-m9) is available only with the explicitly loaded implementation extension and the matching user package Planner. It does not import, replace or convert existing plans. Keep the checkout at its registered path and review code updates before starting a new session.
+
 ## Private runtime upgrade
 
 Only the reviewed Pi 1.11.0 → 1.12.0 private runtime transition with pi-subagents 0.91.0 is supported. `upgrade --check` requires the previous profile's valid verification and the same registered checkout path. A stage is a new executable tree, **not** a new agent directory. No credentials, sessions, tier ownership or package manager state are copied into it. Follow the [release and recovery guide](releases.md); migration of the runtime verification fingerprint and rollback both require a separate operator decision. Never restore stale settings over later edits.

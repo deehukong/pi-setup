@@ -15,7 +15,7 @@ const gateReport = 'Synthetic gate review report\n\n```acceptance-report\n' + JS
 
 // OpenAI-compatible SSE, but only on loopback. Record only tool names and
 // fixture observations, not request bodies, prompts, or headers.
-export async function startMockProvider({managed = false, milestone = false, beforeReview = () => {}} = {}) {
+export async function startMockProvider({managed = false, milestone = false, beforeReview = () => {}, planReply} = {}) {
   const requests = [];
   let reviews = 0;
   let parentRequests = 0;
@@ -59,7 +59,7 @@ export async function startMockProvider({managed = false, milestone = false, bef
         const task = JSON.stringify(users[0]?.content);
         const revision = managed ? /Review revision ([a-f0-9]{64})\./.exec(task)?.[1] : undefined;
         const second = milestone && task.includes('FIXTURE:managed-second');
-        const marker = managed ? (task.includes('FIXTURE:managed') &&
+        const marker = planReply ? (revision ? 'plan-review' : 'plan-draft') : managed ? (task.includes('FIXTURE:managed') &&
           (revision ? 'reviewer' : task.includes('Implement the requested change') ?
             (task.includes('FIXTURE:managed-lost')?'late-worker':task.includes('FIXTURE:managed-preflight')?'settings-worker':'worker') : undefined)) :
           task.match(/FIXTURE:(worker|reviewer|gate-ok|gate-malformed|gate-invalid)\b/)?.[1];
@@ -73,7 +73,12 @@ export async function startMockProvider({managed = false, milestone = false, bef
         const call = (name, args) => ({tool_calls:[{
           index:0, id:`fixture_${marker}_${turn}`, type:'function', function:{name, arguments:JSON.stringify(args)}
         }]});
-        if (marker === 'worker' || marker === 'late-worker' || marker === 'settings-worker') {
+        if (planReply) {
+          const content = users[0].content;
+          assert(typeof content==='string' || (Array.isArray(content) && content.length===1 &&
+            content[0].type==='text' && typeof content[0].text==='string'), 'Expected a text-only planning request');
+          delta = planReply({task:typeof content==='string' ? content : content[0].text,revision,inventory,turn,toolResults,call});
+        } else if (marker === 'worker' || marker === 'late-worker' || marker === 'settings-worker') {
           assert(inventory.includes('write') && inventory.includes('structured_output'));
           if (turn === 0) {
             if (milestone) {
@@ -152,6 +157,7 @@ export async function startMockProvider({managed = false, milestone = false, bef
     baseUrl:`http://127.0.0.1:${server.address().port}/v1`,
     verify(expected = managed ? 'managed' : 'contract') {
       assert.deepEqual(errors.map(error => error.message), []);
+      if (planReply) return [...requests];
       const children = [['worker', 0], ['worker', 1], ['reviewer', 0], ['reviewer', 1]];
       const preflight = [...children,['settings-worker',0],['settings-worker',1]];
       const gates = [['gate-ok', 0], ['gate-malformed', 0], ['gate-invalid', 0]];

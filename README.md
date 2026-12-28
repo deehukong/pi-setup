@@ -99,10 +99,30 @@ Open the [knowledge and skills index](knowledge/README.md) when needed. It links
 | --- | --- |
 | Propose a plan | Ask Pi to delegate to the read-only Planner. Review the proposal yourself; it is not an executable milestone. |
 | Follow project-specific instructions and tests | `/implement` or `/milestone` in ordinary Pi. These are prompts. |
+| Draft one executable milestone for review | `/pi-plan <goal>` in the opt-in session below. Saving is optional and separate from running it. |
 | Enforce tests and independent review for one task | `/pi-implement <task-id> <requirements>` in the opt-in session below. |
 | Execute the next approved task in an ordered plan | `/pi-milestone <milestone-id> <next-task-id>` in the same kind of session. Resume only at a verified pause. |
 
-Only the last two commands are managed. `/pi-plan`, `/pi-status`, `/pi-audit` and the other [roadmap entries](MILESTONES.md#workflow-roadmap--not-implemented) are not installed commands. The two managed commands share the Worker → tests → independent review → final tests sequence. Neither calls the other or gives permission to publish.
+Only the three `/pi-` commands above are managed. `/pi-status`, `/pi-audit` and the other [roadmap entries](MILESTONES.md#workflow-roadmap--not-implemented) are not available. Only the two execution commands run a Worker and tests. None calls another or authorizes publication.
+
+## Managed planning (M9)
+
+Start a dedicated, persisted session from a trusted, clean Git project root. Use the same pinned setup and precautions as [managed implementation](#managed-implementation-m4). The checkout supplying the extension must also supply the user package Planner. Bare `pi` does not enable managed commands.
+
+```sh
+pi -e /absolute/path/to/pi-setup/extensions/implementation.ts
+```
+
+```text
+/pi-plan Reject empty imports, add parser tests and show a useful CLI error
+```
+
+1. **Approve planning only** after checking the goal, project and revision. The Planner and independent Reviewer have read-only project tools, not a filesystem sandbox. Model calls can cost money. Pi, pi-subagents and providers may retain your goal, answers, files and draft. Do not include secrets. Use a single line of up to 4,000 UTF-8 bytes for the goal and each answer.
+2. Answer up to two clarification questions, or cancel. For broad goals, select one independently executable milestone. The Planner must cite tracked files and propose ordered tasks for the [M5 Node profile](#managed-milestones-m5). A fresh Reviewer must approve the exact draft before it can be offered for saving. Rejection stops the run.
+3. **Review the entire JSON and destination.** Decline to keep it as a preview only. Saving creates `milestones/<id>.json` without overwriting anything, creating `milestones/` if necessary. It does not edit project guidance or ignore rules, create a report, stage files, commit, run tests or start implementation.
+4. If you later decide to execute, inspect the saved file and its permissions, ensure `/milestones/<id>.report.json` is ignored and absent, and manually commit the plan and any intended ignore change. Start from a clean checkout and request the first task separately with `/pi-milestone <id> <first-task-id>`. The draft review does **not** approve a future implementation.
+
+See [planning limits, verification and recovery](docs/m9-verification.md) before retrying a blocked or interrupted run.
 
 ## Managed implementation (M4)
 
