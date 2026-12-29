@@ -374,7 +374,7 @@ node apply-tiers.mjs --agent-dir "$HOME/.pi/agent" --apply
 
 ## Tests
 
-Run `npm test` for the full isolated synthetic suite. The [CI matrix](.github/workflows/ci.yml) also runs strict Node verification in four sequential groups. Reproduce that CI-only pass from the repository root with:
+Run `npm test` for the full isolated synthetic suite. The [CI matrix](.github/workflows/ci.yml) also runs strict Node verification in [five sequential groups](docs/m16-verification.md#ci-timing-follow-up). Reproduce that CI-only pass from the repository root with:
 
 ```sh
 node --input-type=module -e 'import {checkCiSuite} from "./workflows/gates.mjs"; console.log(await checkCiSuite(process.cwd()))'

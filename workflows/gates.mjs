@@ -358,7 +358,7 @@ export async function check(cwd,signal) {
 export async function checkCiSuite(cwd,signal) {
   const groups = [];
   let total = 0;
-  for (const shard of ['1/4','2/4','3/4','4/4']) {
+  for (const shard of ['1/5','2/5','3/5','4/5','5/5']) {
     const counts = await runNodeGate(cwd,signal,shard);
     if (counts.failed) throw new Error(`CI test shard ${shard} failed (${counts.passed}/${counts.total} passed)`);
     groups.push({shard,...counts});

@@ -46,3 +46,11 @@ git diff --check
 - A separate macOS compatibility probe exchanged M15 and candidate records in both directions, crossing the two Node versions and both SHA-1 and SHA-256 repositories (eight combinations, 40 project/profile pairs). It used real Git and Node gates with synthetic child evidence. Corrected serial pauses retained spent corrections. Declining fresh consent changed nothing. A token stop did not preserve range authority. Approved, reserved and uncertain parallel pairs remained unavailable to replay. Inspection and refused requests preserved private state and retained worktrees.
 
 The [CI matrix](../.github/workflows/ci.yml) runs the full synthetic suite and strict CI shards or the isolated release and native workflow smokes, then checks for tracked changes and nonignored untracked files. Interactive and cross-revision probes are separate local evidence. Check the hosted run for the exact candidate commit; the linked M15 run is not M16 evidence.
+
+## CI timing follow-up
+
+The [hosted run for `45f9683`](https://github.com/deehukong/pi-setup/actions/runs/52412783591) passed seven of eight jobs. Ubuntu 24.04 x64 with Node 24.24.0 passed 1,049 tests in the ordinary run, then the strict pass stopped after 120 seconds. GitHub declined to start the failed job on retry because of an account billing restriction. That retry produced no test evidence.
+
+In a disposable macOS arm64 checkout of `45f9683`, restricting the Node test runner to `--test-concurrency=1` reproduced the interruption in group `1/4`. Its 446 tests passed in 168.3 seconds without a deadline. With the original gate the group was terminated at 120 seconds. This simulates reduced concurrency, not the exact hosted machine.
+
+The CI-only pass now uses `--test-shard=1/5` through `5/5`. Node assigns files by position, not runtime, so the split separates several expensive suites. The local five-group experiment passed all 1,047 tests with a longest group of 85.8 seconds under the same reduced concurrency. File additions can change the distribution. Keep the full `npm test`, the [strict pass](../README.md#tests) and the 120-second deadline per group. The managed gate remains unsharded. Hosted confirmation requires a fresh run on the corrected revision, not a retry of `45f9683`.

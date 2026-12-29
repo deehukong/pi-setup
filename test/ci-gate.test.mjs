@@ -34,25 +34,27 @@ const counts = total=>({total,passed:total,failed:0});
 const markedFiles = markers=>markers.map(([name])=>name).sort();
 const coordinators = markers=>new Set(markers.map(([,pid])=>pid));
 
-test('checkCiSuite runs four sequential default-discovery shards, while check stays unsharded',async t=>{
+test('checkCiSuite runs five sequential default-discovery shards, while check stays unsharded',async t=>{
   const {cwd,markers,clearMarkers} = fixture(t);
   const result = await checkCiSuite(cwd);
-  const groups = [3,2,2,2].map((total,index)=>({shard:`${index+1}/4`,...counts(total)}));
+  const groups = [2,2,2,2,1].map((total,index)=>({shard:`${index+1}/5`,...counts(total)}));
   assert.deepEqual(result,{...counts(files.length),groups});
   const runs = markers();
-  assert.deepEqual(markedFiles(runs),[...files].sort());
+  const shardedFiles = markedFiles(runs);
   assert.equal(coordinators(runs).size,groups.length);
   for (const {total} of groups) assert.equal(coordinators(runs.splice(0,total)).size,1);
 
   clearMarkers();
   assert.deepEqual(await check(cwd),counts(files.length));
   const full = markers();
-  assert.deepEqual(markedFiles(full),[...files].sort());
+  const unshardedFiles = markedFiles(full);
+  assert.deepEqual(unshardedFiles,[...files].sort());
+  assert.deepEqual(shardedFiles,unshardedFiles);
   assert.equal(coordinators(full).size,1);
 });
 
 for (const [name,body,error] of [
-  ['a failed assertion',"test('fixture',()=>require('node:assert/strict').fail('intentional'));",/CI test shard 1\/4 failed/],
+  ['a failed assertion',"test('fixture',()=>require('node:assert/strict').fail('intentional'));",/CI test shard 1\/5 failed/],
   ['a skip',"test.skip('fixture',()=>{});",/Missing, skipped or interrupted test evidence/],
   ['an interruption',"test('fixture',()=>process.kill(process.pid,'SIGKILL'));",CheckInterruptedError]
 ]) test(`checkCiSuite rejects ${name} without running later shards or retrying`,async t=>{
@@ -60,8 +62,8 @@ for (const [name,body,error] of [
   await assert.rejects(checkCiSuite(cwd),error);
   const runs = markers();
   assert.equal(coordinators(runs).size,1);
-  if (error===CheckInterruptedError) assert.ok(runs.length<=3);
-  else assert.equal(runs.length,3);
+  if (error===CheckInterruptedError) assert.ok(runs.length<=2);
+  else assert.equal(runs.length,2);
 });
 
 test('checkCiSuite rejects an empty shard after a passing shard',async t=>{

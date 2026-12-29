@@ -1,6 +1,6 @@
 # Pi Setup delivery plan
 
-**M0–M15 are published through `2784b4a`.** The fixes `fdea5af` and [`920361a`](docs/m4-verification.md#post-checkpoint-remediation) supersede the defective checkpoints `0433c6c` and `3f4afd7` respectively. See [M8](#m8--audit-and-consolidate-managed-workflows) for additional findings on the published baseline. M16 is the final milestone in this plan. Approve implementation one milestone at a time. Do not use the live Pi installation as a test fixture.
+**M0–M16 are published through `45f9683`.** Hosted verification passed through M15 and remains pending for M16. The fixes `fdea5af` and [`920361a`](docs/m4-verification.md#post-checkpoint-remediation) supersede the defective checkpoints `0433c6c` and `3f4afd7` respectively. See [M8](#m8--audit-and-consolidate-managed-workflows) for additional findings on the published baseline. M16 is the final milestone in this plan. Approve implementation one milestone at a time. Do not use the live Pi installation as a test fixture.
 
 ## M0 — Repository foundation
 
@@ -134,6 +134,8 @@ The [CI correction](docs/m13-verification.md#hosted-ci-correction) supplies Go e
 - [x] Verify private upgrade, selection, verification refresh and rollback on disposable systems before adding launch convenience.
 - [x] Print a checked interactive recipe for the chosen project, profile and executable. No automatic launch, package change or trust decision.
 - [x] Verify opt-in discovery, recovery compatibility and clean release checkouts. See [M16 evidence](docs/m16-verification.md).
+
+The [M16 hosted run](https://github.com/deehukong/pi-setup/actions/runs/52412783591) finished with seven of eight jobs passing. See the [CI timing follow-up](docs/m16-verification.md#ci-timing-follow-up) for the local reproduction and outstanding hosted check.
 
 No further milestones, automatic updates, release tags or deployment steps are implied.
 
