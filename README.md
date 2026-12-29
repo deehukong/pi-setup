@@ -383,3 +383,7 @@ node --input-type=module -e 'import {checkCiSuite} from "./workflows/gates.mjs";
 Each group has the same strict TAP checks and 120-second deadline. A failed, skipped, empty or interrupted group blocks the job. Only CI uses groups: managed workflows still require the entire project suite in one run within 120 seconds.
 
 See [M3 verification](docs/m3-verification.md) for resource precedence tests, [M5 verification](docs/m5-verification.md) for the separate offline smokes, [M6 verification](docs/m6-verification.md) for initialization and sync isolation, [M7 evidence](docs/m7-verification.md) for the cross-platform matrix and upgrade smoke, [M11 verification](docs/m11-verification.md) for standalone checks and independent review, [M12 verification](docs/m12-verification.md) for project audits and scoped revisions, [M13 verification](docs/m13-verification.md) for language profiles, [M14 verification](docs/m14-verification.md) for bounded continuation, [M15 verification](docs/m15-verification.md) for isolated pairs and [M16 verification](docs/m16-verification.md) for launch and rollback checks.
+
+## License
+
+Licensed under the [MIT License](LICENSE).
