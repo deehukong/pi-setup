@@ -34,9 +34,9 @@ function roleCapabilities({allowedTools, capabilitySources, runtimeExtensions}, 
     sameNames(row.allowedTools,allowedTools) && sameNames(row.sources,capabilitySources);
   const effectiveTools = [...allowedTools,'structured_output'];
   const audit = row => ceiling(row?.ceiling) && row.extensionsDenied === true && row.agentAllowed === true &&
-    sameNames(row.agentRestrictionSources,capabilitySources) && sameNames(row.requestedTools,allowedTools) &&
+    sameNames(row.agentRestrictionSources,capabilitySources) && sameNames(row.requestedTools,[...allowedTools,'contact_supervisor']) &&
     sameNames(row.effectiveTools,effectiveTools) && sameNames(row.internalTools,['structured_output']) &&
-    emptyList(row.removedTools) && empty(row.excludeTools) && row.removedExtensionCount === 0 &&
+    sameNames(row.removedTools,['contact_supervisor']) && empty(row.excludeTools) && row.removedExtensionCount === 0 &&
     row.requestedMcpToolCount === 0 && emptyList(row.effectiveMcpTools);
   // The pinned launch projection uses bounded hashes of normalized paths, not runtime acknowledgements.
   const runtime = runtimeExtensions.map(path => `sha256:${createHash('sha256').update(normalize(path.trim())).digest('hex').slice(0,16)}`);

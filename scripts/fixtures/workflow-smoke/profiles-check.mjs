@@ -84,7 +84,7 @@ test('node fixture',()=>appendFileSync(process.env.WORKFLOW_SMOKE_TEST_LOG,'node
   function reply({task,revision,inventory,turn,call}) {
     assert(expected && revision && !bindings.has(revision));
     bindings.add(revision);
-    assert.deepEqual(inventory,['contact_supervisor','find','grep','ls','read','structured_output','watchdog_diff']);
+    assert.deepEqual(inventory,['find','grep','ls','read','structured_output','watchdog_diff']);
     assert.equal(turn,0);
     assert.equal(tests(),expected.initial);
     assert(task.includes(focus) && task.includes(expected.snapshot.revision));

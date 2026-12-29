@@ -7,7 +7,7 @@ import implementation from '../../../extensions/implementation.ts';
 
 export default function planningPages(pi:ExtensionAPI) {
   implementation({...pi,registerCommand(name,command) {
-    if (!['pi-plan','pi-resume','pi-milestone','pi-verify','pi-review','pi-audit','pi-revise'].includes(name)) return pi.registerCommand(name,command);
+    if (!['pi-implement','pi-plan','pi-resume','pi-milestone','pi-verify','pi-review','pi-audit','pi-revise'].includes(name)) return pi.registerCommand(name,command);
     pi.registerCommand(name,{...command,async handler(args,ctx) {
       let preview:string | undefined;
       const ui = {...ctx.ui,
@@ -35,6 +35,11 @@ export default function planningPages(pi:ExtensionAPI) {
           assert.equal(render(42).join(''),wide.join(''));
           preview = wide.join('\n');
           return true;
+        },
+        async input(title:string,placeholder?:string,options?:Parameters<typeof ctx.ui.input>[2]) {
+          const text = preview;
+          preview = undefined;
+          return ctx.ui.input(text ? `${title}\n${text}` : title,placeholder,options);
         },
         async select(title:string,options:string[]) {
           assert(preview && options.length===2 && options[0]==='Cancel');

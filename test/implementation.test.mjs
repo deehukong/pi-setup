@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import childProcess,{execFileSync,spawnSync} from 'node:child_process';
 import {once} from 'node:events';
-import {chmodSync,existsSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
+import {chmodSync,existsSync,linkSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
 import {syncBuiltinESMExports} from 'node:module';
 import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
@@ -66,6 +66,135 @@ test('approval binds new files, real tests and a fresh typed review; same task c
   assert(!JSON.stringify(record()).includes('synthetic diff text'));
   await assert.rejects(run(),/already used/);
   assert.deepEqual(calls,['worker-1','reviewer-1']);
+});
+
+const question = 'Which field is required?';
+const answer = 'Only the private fixture field';
+const ask = {status:'clarify',question};
+
+test('M17 confirms and carries exact file requirements and answers through correction and independent review',async t=>{
+  const f = fixture(t);
+  const task = 'Require a field.\nTreat "quoted" values literally.\n'+ 'a'.repeat(4100)+'\n';
+  f.write('requirements.md',task);
+  f.git('-C',f.cwd,'add','requirements.md');
+  f.git('-C',f.cwd,'commit','-qm','scope');
+  let confirmed = 0;
+  const result = await f.run(({key,task:brief,agent},response,value)=>{
+    assert(brief.includes(JSON.stringify(task)));
+    if (key==='worker-1') { response.structuredOutput=ask; return; }
+    assert(brief.includes(JSON.stringify(question)) && brief.includes(JSON.stringify(answer)));
+    if (agent==='worker') f.write('file',key);
+    else {
+      value.revision = /Review revision ([a-f0-9]{64})\./.exec(brief)[1];
+      if (key==='reviewer-2') Object.assign(value,{verdict:'changes_requested',findings:'fix'});
+    }
+  },{task:'--requirements-file requirements.md',confirm:facts=>{
+    assert.equal(facts.task,task);
+    assert.equal(facts.source,'requirements.md');
+    assert.deepEqual(facts.clarifications,confirmed++ ? [{question,answer}] : []);
+    return true;
+  },clarify:facts=>{
+    assert(f.active());
+    assert.equal(facts.question,question);
+    assert.equal(f.record().children.length,1);
+    return answer;
+  }});
+  assert.equal(confirmed,2);
+  assert.equal(result.phase,'approved');
+  assert.deepEqual(f.calls,['worker-1','worker-2','reviewer-2','worker-3','reviewer-3']);
+  assert.equal(result.finalTests.passed,1);
+  assert(![question,answer,'quoted'].some(text=>JSON.stringify(f.record()).includes(text)));
+});
+
+for (const [label,reply,expected] of [
+  ['cancel',undefined,'clarification_cancelled'],['invalid','bad\nanswer','clarification_invalid'],
+  ['oversize','é'.repeat(2001),'clarification_invalid'],['blank','   ','clarification_invalid'],
+  ['declined',answer,'clarification_cancelled'],['dirty worker',answer,'invalid_evidence_or_drift'],
+  ['drift',answer,'invalid_evidence_or_drift'],['stale consent',answer,'invalid_evidence_or_drift'],
+  ['exhausted',answer,'clarifications_exhausted']
+]) test(`M17 ${label} never reaches gates, resumes, or resets the budget`,async t=>{
+  const f = fixture(t);
+  let inputs = 0;
+  const result = await f.run((_,response)=>{
+    if (label==='dirty worker') f.write('new','drift');
+    response.structuredOutput=ask;
+  },{clarify:()=>{
+    inputs++;
+    if (label==='drift') f.write('new','drift');
+    return reply;
+  },confirm:()=>{
+    if (inputs && label==='stale consent') f.write('new','drift');
+    return !inputs || label!=='declined';
+  }});
+  assert.equal(result.reason,expected);
+  assert.equal(inputs,label==='dirty worker'?0:label==='exhausted'?2:1);
+  assert(!f.active());
+  await assert.rejects(f.run(),/already used/);
+  assert.deepEqual(f.calls,label==='exhausted'?['worker-1','worker-2','worker-3']:['worker-1']);
+});
+
+test('M17 rejects malformed or unsettled questions without prompting or releasing the claim',async t=>{
+  for (const bad of [{detached:true},{structuredOutput:{status:'completed',question}},
+    {structuredOutput:{...ask,question:'\u202efake'}},{structuredOutput:{...ask,extra:true}}]) {
+    const f = fixture(t);
+    await assert.rejects(f.run((_,result)=>Object.assign(result,{structuredOutput:ask},bad),{clarify:assert.fail}),/uncertain/);
+    assert(f.active());
+  }
+});
+
+test('M17 rejects unsafe or uncommitted requirement sources before confirmation',async t=>{
+  const f = fixture(t);
+  f.write('local.md','local');
+  for (const path of ['../outside.md','/absolute.md','local.md','unit.test.cjs','./local.md','.git/config','a.md extra','']) {
+    await assert.rejects(f.run(undefined,{task:`--requirements-file ${path}`,confirm:assert.fail}),/requirements file/i);
+  }
+  assert(!f.active());
+  assert.deepEqual(f.calls,[]);
+});
+
+test('M17 does not admit redirected, edited, malformed or oversized committed requirements',async t=>{
+  const f = fixture(t);
+  for (const [file,contents] of Object.entries({'linked.md':'linked','changed.md':'changed','large.md':'é'.repeat(8193),
+    'blank.txt':'   ','invalid.md':Buffer.from([255]),'hidden.md':'safe\u202Eunsafe'})) f.write(file,contents);
+  f.git('-C',f.cwd,'add','.');
+  f.git('-C',f.cwd,'commit','-qm','scope');
+  linkSync(join(f.cwd,'linked.md'),join(f.cwd,'../other'));
+  f.write('changed.md','different');
+  for (const file of ['linked.md','changed.md','large.md','blank.txt','invalid.md','hidden.md']) {
+    await assert.rejects(f.run(undefined,{task:`--requirements-file ${file}`,confirm:assert.fail}),/requirements file/i);
+  }
+  assert(!f.active());
+  assert.deepEqual(f.calls,[]);
+});
+
+test('M17 rejects changed requirement sources at consent and before tests',async t=>{
+  const f = fixture(t);
+  const task = '--requirements-file spec.md';
+  f.write('spec.md','original');
+  f.git('-C',f.cwd,'add','spec.md');
+  f.git('-C',f.cwd,'commit','-qm','scope');
+  const link = join(f.cwd,'../other');
+  await assert.rejects(f.run(undefined,{task,confirm:()=>{linkSync(join(f.cwd,'spec.md'),link); return true;}}));
+  assert.deepEqual(f.calls,[]);
+  rmSync(link);
+  const result = await f.run(()=>f.write('spec.md','other'),{task});
+  assert.equal(result.reason,'invalid_evidence_or_drift');
+  assert.deepEqual(f.calls,['worker-1']);
+});
+
+test('M17 aborted clarification retains the claim; an old workspace-only approval is not a clarified verdict',async t=>{
+  const f = fixture(t);
+  const stop = new AbortController();
+  const result = await f.run((_,response)=>{response.structuredOutput=ask;},
+    {signal:stop.signal,clarify:()=>{stop.abort(); return answer;}});
+  assert.equal(result.reason,'interrupted');
+  assert(f.active());
+  assert.deepEqual(f.calls,['worker-1']);
+  const other = fixture(t);
+  const stale = await other.run(({key},response)=>{if (key==='worker-1') response.structuredOutput=ask;},{clarify:()=>answer});
+  assert.equal(stale.reason,'invalid_evidence_or_drift');
+  assert.deepEqual(other.calls,['worker-1','worker-2','reviewer-2']);
+  assert.equal(stale.finalTests,null);
 });
 
 test('one failed test and a review correction share a durable two-round budget',async t=>{

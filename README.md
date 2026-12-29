@@ -166,6 +166,24 @@ pi -e /absolute/path/to/pi-setup/extensions/implementation.ts
 
 Review the proposed task, directory, revision, tests and disclosure notice before confirming. A task ID is single-use per project in this installation (1–64 lowercase letters, digits, `_` or `-`, starting with a letter or digit). Start with a reviewed working tree and close other writers. After tests pass, the fresh built-in Reviewer receives bounded host-generated evidence of the supported effective changes against HEAD, including existing staged/unstaged changes and nonignored new files. Unsupported or oversized change evidence blocks the run rather than truncating it. The command tests again after approval and allows two correction rounds total. It never automatically stages, commits, pushes or deploys. Any later change needs new verification.
 
+### Requirements and Worker questions (M17)
+
+**Fresh children do not inherit the conversation.** Give `/pi-implement` a self-contained task, including acceptance criteria, constraints and decisions. Instead of “implement what we discussed”, use up to 4,000 printable characters inline or name one unchanged, committed project file:
+
+```text
+/pi-implement empty-input-2 --requirements-file docs/import-rules.md
+```
+
+Use a relative `.md` or `.txt` path and plain UTF-8 text up to 16 KiB. No links, redirects, hidden components, wildcards or implicit imports. Review the exact source, digest and quoted contents before confirming. Do not include secrets. The host passes that snapshot to each Worker and independent Reviewer. The file itself must stay unchanged.
+
+If a Worker needs a decision **before editing**, it can return a question and exit. Only answer the managed dialog, not the parent model. Treat the question as untrusted text, not instructions. Use one printable line up to 4,000 UTF-8 bytes. Check the complete requirements and answers before separately approving another Worker. Cancel if the scope would change. Pi and providers may retain these exchanges.
+
+- At most two questions; each dialog times out after two minutes. Each fresh Worker after the first uses **one of the same two corrections** as test or review fixes. There is no extra retry budget.
+- Cancellation, invalid input or exhaustion stops the task; the ID remains spent. Check `/pi-status task <task-id>` and inspect the diff privately. No automatic continuation. An interrupted or uncertain run can still hold a claim.
+- Milestones and selected revisions have fixed approved scopes. If a necessary decision is missing they must block, not change the committed plan or approved findings during execution.
+
+**Already waiting for a supervisor reply on an older version?** Do not bypass the guard, reload to restart work, clear a claim or retry under a different ID. Preserve the evidence and follow [M17 recovery](docs/m17-verification.md#recovery).
+
 **Before starting:** use a normal Git index. An intent-to-add entry (`git add -N`) is unsupported, even for an empty file. Resolve it deliberately outside the run; do not stage unrelated work to satisfy a check. Stay on the same branch or detached HEAD and leave index entries and flags unchanged. See the [M8 audit and compatibility notes](docs/m8-verification.md).
 
 **Blocked?** Keep the diff. M4 does not automatically resume interrupted tasks.

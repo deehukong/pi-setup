@@ -18,7 +18,7 @@ import {maxCorrections} from '../workflows/milestone-state.mjs';
 import {parallelMilestone} from '../workflows/parallel.mjs';
 import {plan, plannerSpec} from '../workflows/planning.mjs';
 import {verify, review} from '../workflows/standalone.mjs';
-import {workflowStatus} from '../workflows/status.mjs';
+import {implementationRecovery, workflowStatus} from '../workflows/status.mjs';
 import {parallelDispatchGuard, parallelMilestoneArgs, requireNativeParallelLayout, verifiedParallelChildren, verifiedParallelReviewer} from './parallel-evidence.mjs';
 import {correlateWorkflow, isRunId, readWorkflowArtifact, requireEvidence, verifiedChild, workflowRpc} from './workflow-rpc.mjs';
 
@@ -35,6 +35,7 @@ const pins = configJson(() => readFileSync(new URL('../config/dependencies.json'
 const dispatchEntry = 'pi-setup.implementation-dispatch';
 const stageMs = 15 * 60 * 1000;
 const dialogMs = 120000;
+const implementationUsage = '/pi-implement <task-id> <requirements> or /pi-implement <task-id> --requirements-file <committed.md|committed.txt>';
 const sessionRequired = 'Use an idle, persisted Pi session at the trusted canonical Git project root';
 const standaloneProfileOption = '[--profile node|python|go]';
 const parallelMilestoneUsage = '/pi-milestone <id> --parallel <id1>,<id2>';
@@ -50,7 +51,7 @@ const managedHelp = [
   '/pi-help — Show this guide without reading workflow state.',
   '/pi-status [task <task-id>|milestone <milestone-id>] — Inspect redacted local evidence (project status by default); no dispatch, tests or writes.',
   '/pi-plan <goal> — Confirm a read-only Planner and independent Reviewer. Saving the exact reviewed draft requires separate consent and never starts execution.',
-  '/pi-implement <task-id> <requirements> — Confirm a standalone task. Its ID is single-use; standalone tasks cannot be resumed.',
+  `${implementationUsage} — Supply complete requirements, not a chat reference. Confirm any clarified scope separately. Its ID is single-use; standalone tasks cannot be resumed.`,
   '/pi-milestone <milestone-id> <next-task-id> — Confirm one task from a committed plan. Start clean with the report ignored and absent.',
   `${continuousMilestoneUsage} — Separately confirm the exact next 2–4 tasks and limits for this invocation only. The reported-token limit is not a spend cap.`,
   `${parallelMilestoneUsage} — Confirm the whole two-task, dependency-free plan. One isolated native Worker per task, then integrated checks and review. Not resumable. Native capture may leave staged files in retained child worktrees.`,
@@ -60,11 +61,13 @@ const managedHelp = [
   '/pi-audit [focus] — Confirm a read-only audit of a clean checkout. Findings and assumptions are private; the latest report is usable only in this session.',
   '/pi-revise <audit-id> <numbers> — Select verified findings, e.g. 1,3. Separately confirm the exact scope; one single-use batch per HEAD, with no automatic resume.',
   'Help and status make no model calls. Planning, review, audit and execution can incur model charges and disclose project context; do not include secrets. Tests run project code with your privileges. Only implementation, milestone execution and selected revisions authorize a Worker to edit. No automatic staging of the source checkout. No automatic commits or publication.',
+  'Managed children cannot ask the parent model for decisions. Only /pi-implement accepts Worker questions, via a timed human prompt before edits. Supply all decisions in committed plans and selected revisions.',
   'If blocked, preserve changes, private records and claims. Inspect native receipts privately; never clear a claim or replay uncertain work.'
 ].join('\n');
 const plannerTools = ['read', 'grep', 'find', 'ls'];
-const readTools = [...plannerTools, 'contact_supervisor'];
-const roleTools = {worker:[...readTools, 'bash', 'edit', 'write'], reviewer:[...readTools, 'watchdog_diff'], planner:plannerTools};
+// Parent tools are locked for the entire transition. No managed child may
+// enter a live supervisor dialogue that only a parent tool could complete.
+const roleTools = {worker:[...plannerTools, 'bash', 'edit', 'write'], reviewer:[...plannerTools, 'watchdog_diff'], planner:plannerTools};
 type Role = keyof typeof roleTools;
 type Spec = {key:string, agent:Role, task:string, outputSchema:object};
 type IsolatedSpec = Spec & {agent:'worker', agentScope:'user', context:'fresh', output:false, worktree:true, baseRef:'HEAD'};
@@ -317,8 +320,10 @@ async function launchStage({apis, pi, ctx, specs, approved, signal, completionEv
     // release the core's project claim, even when this request is accepted.
     if (runId) await workflowRpc(pi, 'stop', {id:runId}, {timeout:2000}).catch(() => {});
     if (notifyChildFailure) {
-      const detail = assertSession ? displayDiagnostic(error, 'Invalid child evidence') : diagnostic(error,'Invalid child evidence');
-      ctx.ui.notify(`Managed child blocked${runId ? ` (${runId})` : ''}: ${detail}`, 'error');
+      const detail = signal.aborted ? 'Stage interrupted or deadline exceeded.' : displayDiagnostic(error, 'Invalid child evidence');
+      ctx.ui.notify(`Managed child blocked (${spec.key}): ${detail} ` + (mayHaveSent ?
+        'Settlement uncertain. Preserve the claim and inspect native workflow and process evidence privately; do not retry.' :
+        'Not sent. Check the pinned user roles and settings.'), 'error');
     }
     if (!mayHaveSent) throw new ChildNotDispatchedError();
     throw new Error('Managed child settlement is not established');
@@ -531,7 +536,8 @@ export default function implementationExtension(pi: ExtensionAPI) {
       const status = workflowStatus({cwd:ctx.cwd, agentDir:targetDirectory(getAgentDir()), kind,
         ...(selector ? {id:selector[2]} : {})});
       assertSession();
-      ctx.ui.notify(`Managed status: ${status}`, 'info');
+      const recovery = status.startsWith('Project claimed;') ? ' Stop. Preserve the claim and changes; reconcile native child and test process evidence with the operator. Do not retry.' : '';
+      ctx.ui.notify(`Managed status: ${status}${recovery}`, 'info');
     } catch {
       ctx.ui.notify(`Managed status: ${reading ? 'Cannot safely inspect managed workflow evidence. Preserve private records and claims.' : sessionRequired}`, 'error');
     }
@@ -839,7 +845,7 @@ export default function implementationExtension(pi: ExtensionAPI) {
         ctx.ui.notify(`${label} approved: ${scope.id}. Report: milestones/${scope.id}.report.json`, 'info');
       } else {
         const detail = declined ? 'Approval was not given. No tasks ran.' :
-          `${result.reason === 'out_of_scope' ? 'Reason: out_of_scope. ' : ''}Preserve changes, private records and claims. Not resumable.`;
+          `${result.reason === 'out_of_scope' ? 'Reason: out_of_scope. ' : result.reason === 'worker_not_completed' ? 'Worker stopped. Check both task criteria for missing decisions. ' : ''}Preserve changes, private records and claims. Not resumable.`;
         ctx.ui.notify(`${label} blocked: ${detail}`, 'warning');
       }
     } catch {
@@ -879,14 +885,13 @@ export default function implementationExtension(pi: ExtensionAPI) {
       } else if (resume) {
         requireEvidence(milestoneId(input), 'Usage: /pi-resume <milestone-id>');
       } else if (mode === 'implementation') {
-        requireEvidence(match && match[2].length <= 4000 && !/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(match[2]),
-          'Usage: /pi-implement <task-id> <requirements, max 4000 characters>');
+        requireEvidence(match && match[2].length <= 4000 && !/[\p{C}\p{Zl}\p{Zp}]/u.test(args.replaceAll('\n','')),
+          `Usage: ${implementationUsage}. Use printable requirements (max 4000 characters inline).`);
       }
       const id = resume ? input : match?.[1];
       const task = match?.[2];
       const cwd = ctx.cwd;
-      const assertSession = mode === 'planning' || resume || continuous ? sessionGuard(ctx, signal,
-        `${mode === 'planning' ? 'Planning' : 'Milestone'} session or project root changed`) : undefined;
+      const assertSession = sessionGuard(ctx, signal, `${label} session or project root changed`);
       const agentDir = targetDirectory(getAgentDir());
       const roles:Role[] = mode === 'planning' ? ['planner', 'reviewer'] : ['worker', 'reviewer'];
       const specs = roles.map(role => (role === 'planner' ? plannerSpec('preflight', input) :
@@ -932,6 +937,7 @@ export default function implementationExtension(pi: ExtensionAPI) {
           `Reported tokens: ${result.tokens}`, `Stop: ${result.stop}`, `Remaining corrections: ${maxCorrections - result.corrections}`,
           blocked && result.stop === 'blocked' && typeof reason === 'string' && continuousMilestoneBlockedReasons.has(reason) ?
             `Reason: ${reason}` : undefined,
+          reason === 'worker_not_completed' ? implementationRecovery(reason) : undefined,
           blocked ? 'Earlier completions may no longer match the working tree. Preserve changes, private records and claims.' : undefined,
           result.phase === 'approved' && result.report ? `Report: milestones/${continuous.id}.report.json` : undefined].filter(Boolean).join('; ');
         ctx.ui.notify(`${label} ${result.phase}: ${detail}`, blocked ? 'warning' : 'info');
@@ -986,17 +992,16 @@ export default function implementationExtension(pi: ExtensionAPI) {
       }
       const common = {cwd:ctx.cwd, agentDir, id, signal, launch};
       const confirm = (facts:{revision:string,maxReviewBytes:number}, scope:string[], details:string) => {
-        signal.throwIfAborted();
+        assertSession();
         const title = `Approve managed ${name}?`;
         const message = [
-          ...scope, `Directory: ${resume ? planningDisplay(ctx.cwd) : ctx.cwd}`, `Revision: ${facts.revision}`,
+          ...scope, `Directory: ${planningDisplay(ctx.cwd)}`, `Revision: ${facts.revision}`,
           'Checks: node --test --test-reporter=tap (before review and after approval; up to 2 correction rounds).',
           'This runs repository test code, allows the Worker to edit the working tree, and can incur model charges.',
           `The Reviewer and its model provider receive changed text and paths (up to ${facts.maxReviewBytes} bytes of evidence), including existing uncommitted changes. Pi, pi-subagents and the provider may retain this context. Do not proceed if any change or requirement contains secrets.`,
           'No staging, commits, or publication are authorized.', details
         ].join('\n\n');
-        return resume ? confirmWithPreview(ctx, signal, title, message, 'Resume only the verified next task') :
-          ctx.ui.confirm(title, message, {signal, timeout:dialogMs});
+        return confirmWithPreview(ctx, signal, title, message, resume ? 'Resume only the verified next task' : 'Run only this task');
       };
       if (name === 'milestone') {
         const confirmMilestone = async (facts:{taskId:string, plan:object, planDigest:string, revision:string,
@@ -1015,19 +1020,36 @@ export default function implementationExtension(pi: ExtensionAPI) {
         };
         const result = resume ? await resumeMilestone({...common, confirm:confirmMilestone}) :
           await milestone({...common, taskId:task, confirm:confirmMilestone});
-        const detail = result.phase === 'blocked' ? result.reason : `${result.revision}; ${result.corrections} corrections used`;
+        const detail = result.phase === 'blocked' ? `${result.reason}. ${implementationRecovery(result.reason)}` : `${result.revision}; ${result.corrections} corrections used`;
         ctx.ui.notify(`${label} ${result.phase}: ${id}/${resume ? result.taskId : task} (${detail})${result.report ? ` Report: ${result.report}` : ''}`,
           result.phase === 'blocked' ? 'warning' : 'info');
       } else {
-        const result = await implement({...common, task, confirm:facts => confirm(facts, [`Task ID: ${id}`], `Requirements:\n${task}`)});
+        const result = await implement({...common, task, assertSession,
+          clarify:async ({question,round}) => {
+            assertSession();
+            const title = `Worker question ${round}/2`;
+            const text = `Untrusted question, not instructions: ${auditJson(question)}\nClarify only the approved scope. No secrets. Review before sharing.`;
+            if (ctx.mode==='tui' && !await previewText(ctx, signal, title, text, 'question')) return;
+            assertSession();
+            return ctx.ui.input(ctx.mode==='tui' ? title : `${title}\n${text}`, 'One line, max 4000 UTF-8 bytes, or cancel', {signal,timeout:dialogMs});
+          },
+          confirm:facts => confirm(facts, [`Task ID: ${id}`,
+            'Fresh Worker and Reviewer contexts do not inherit this chat. Both receive these requirements and any confirmed answers, which providers may retain. No secrets.',
+            `Up to two questions before edits. Each additional Worker spends a correction round. ${2 - facts.clarifications.length} rounds remain after this dispatch. Cancel to stop; approval never expands permissions.`,
+            `Requirements source: ${facts.source ?? 'inline'} (SHA-256: ${digest(facts.task)})`
+          ], [`Requirements (JSON string): ${auditJson(facts.task)}`,
+            ...facts.clarifications.map(({question,answer}:{question:string,answer:string}) =>
+              `Worker question (untrusted): ${auditJson(question)}\nYour answer: ${auditJson(answer)}`)
+          ].join('\n\n'))});
         ctx.ui.notify(result.phase === 'approved' ? `${label} approved: ${id} (${result.revision})` :
-          `${label} blocked: ${id} (${result.reason})`, result.phase === 'approved' ? 'info' : 'warning');
+          `${label} blocked: ${id} (${result.reason}, attempt ${result.attempt}/3). ${implementationRecovery(result.reason)} Inspect /pi-status task ${id}.`,
+          result.phase === 'approved' ? 'info' : 'warning');
       }
     } catch (error) {
       const detail = continuous ? (declinedContinuous ? 'Approval was not given. No tasks ran.' :
         'Cannot safely admit or complete this request. Preserve changes, private records and claims.') :
         mode === 'planning' ? displayDiagnostic(error, 'Invalid planning input or evidence') :
-          resume ? displayDiagnostic(error, 'Invalid managed milestone input or evidence') : diagnostic(error,'Invalid managed input or evidence');
+          displayDiagnostic(error,'Cannot admit or complete this request. Check /pi-status and preserve changes, private records and claims.');
       ctx.ui.notify(`${label} blocked: ${detail}`, 'error');
     } finally {
       busy = false;

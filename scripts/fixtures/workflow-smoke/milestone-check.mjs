@@ -112,7 +112,7 @@ export async function verifyMilestone({pi,extension,env,project,agent,provider,f
     console.log('Verified redacted milestone status, pause-only resume, decline, drift and report tampering.');
   }
   const requests = provider.verify('milestone');
-  assert(requests.every(({inventory})=>!inventory.some(tool=>tool.startsWith('subagent'))));
+  assert(requests.every(({inventory})=>!inventory.some(tool=>tool.startsWith('subagent') || tool==='contact_supervisor')));
   assert.equal(requests.filter(request=>request.rejectedWrite).length,3);
   console.log('Verified decline, correction, restart, cumulative review, six distinct children, five tests and report digest.');
 }

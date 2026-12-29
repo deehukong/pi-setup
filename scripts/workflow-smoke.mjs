@@ -1,5 +1,5 @@
 // Opt-in workflow contract tests. Supply a populated npm cache; no live Pi is used.
-// Reproduce: node scripts/workflow-smoke.mjs "$HOME/.npm" [--managed|--milestone|--plan|--standalone|--audit|--profiles|--continuous|--parallel]
+// Reproduce: node scripts/workflow-smoke.mjs "$HOME/.npm" [--clarification|--managed|--milestone|--plan|--standalone|--audit|--profiles|--continuous|--parallel]
 import assert from 'node:assert/strict';
 import {spawn, spawnSync} from 'node:child_process';
 import {once} from 'node:events';
@@ -16,14 +16,15 @@ import {auditChecks} from './fixtures/workflow-smoke/audit-check.mjs';
 import {standaloneChecks} from './fixtures/workflow-smoke/standalone-check.mjs';
 import {profileChecks} from './fixtures/workflow-smoke/profiles-check.mjs';
 import {continuousChecks} from './fixtures/workflow-smoke/continuous-check.mjs';
+import {clarificationChecks} from './fixtures/workflow-smoke/clarification-check.mjs';
 import {parallelChecks} from './fixtures/workflow-smoke/parallel-check.mjs';
 import {digest} from '../workflows/gates.mjs';
 
 const pins = JSON.parse(readFileSync(new URL('../config/dependencies.json', import.meta.url)));
 const fixture = join(import.meta.dirname, 'fixtures/workflow-smoke');
 const [cache, mode, ...extra] = process.argv.slice(2);
-assert(cache && existsSync(join(cache, '_cacache')) && !extra.length && [undefined, '--managed', '--milestone', '--plan', '--standalone', '--audit', '--profiles', '--continuous', '--parallel'].includes(mode),
-  'Supply a populated npm cache directory and optionally --managed, --milestone, --plan, --standalone, --audit, --profiles, --continuous or --parallel');
+assert(cache && existsSync(join(cache, '_cacache')) && !extra.length && [undefined, '--clarification', '--managed', '--milestone', '--plan', '--standalone', '--audit', '--profiles', '--continuous', '--parallel'].includes(mode),
+  'Supply a populated npm cache directory and optionally --clarification, --managed, --milestone, --plan, --standalone, --audit, --profiles, --continuous or --parallel');
 const parallel = mode === '--parallel';
 const continuous = mode === '--continuous';
 const profiles = mode === '--profiles';
@@ -31,7 +32,8 @@ const auditing = mode === '--audit';
 const standalone = mode === '--standalone';
 const planning = mode === '--plan';
 const milestone = mode === '--milestone' || planning;
-const managed = mode === '--managed' || milestone || standalone || auditing || profiles || continuous || parallel;
+const clarification = mode === '--clarification';
+const managed = clarification || mode === '--managed' || milestone || standalone || auditing || profiles || continuous || parallel;
 const extension = resolve(import.meta.dirname, '../extensions/implementation.ts');
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'workflow smoke ')));
 let provider;
@@ -80,7 +82,7 @@ try {
   symlinkSync(pi, join(bin, 'pi'));
   run(join(bin, 'git'), ['init', '--quiet', '--template='], project);
   const contractExtension = join(npmRoot, 'scripts/fixtures/workflow-smoke/contract-extension.ts');
-  const scenario = parallel ? parallelChecks : continuous ? continuousChecks : profiles ? profileChecks : auditing ? auditChecks : standalone ? standaloneChecks : undefined;
+  const scenario = clarification ? clarificationChecks : parallel ? parallelChecks : continuous ? continuousChecks : profiles ? profileChecks : auditing ? auditChecks : standalone ? standaloneChecks : undefined;
   const checks = scenario?.({pi,extension,env,project,agent,git,run,fingerprint});
   if (managed) {
     if (checks) checks.prepare();
@@ -98,7 +100,7 @@ try {
       copyFileSync(resolve(import.meta.dirname, '..', file), target);
     }
   }
-  provider = await startMockProvider({managed, milestone, scenarioReply:checks?.reply, reportUsage:checks?.reportUsage, beforeReview(reviewed, number) {
+  provider = await startMockProvider({managed, milestone, parentReply:checks?.parentReply, scenarioReply:checks?.reply, reportUsage:checks?.reportUsage, beforeReview(reviewed, number) {
     assert.equal(readFileSync(env.WORKFLOW_SMOKE_TEST_LOG, 'utf8'), 'tested\n'.repeat(milestone ? [1,2,4][number-1] : 1));
     assert.equal(reviewed, fingerprint().revision);
   }});
@@ -119,7 +121,7 @@ try {
   json('models.json', models(provider.baseUrl));
   if (checks) {
     await checks.verify(provider,settings);
-    console.log(`PASS ${parallel ? 'parallel milestone' : continuous ? 'continuous milestone' : profiles ? 'verification profiles' : auditing ? 'audit and revision' : 'standalone'} smoke: Pi ${pins.pi.version} / pi-subagents ${pins.subagents.version} / ${process.platform}/${process.arch} Node ${process.versions.node}`);
+    console.log(`PASS ${clarification ? 'managed clarification' : parallel ? 'parallel milestone' : continuous ? 'continuous milestone' : profiles ? 'verification profiles' : auditing ? 'audit and revision' : 'standalone'} smoke: Pi ${pins.pi.version} / pi-subagents ${pins.subagents.version} / ${process.platform}/${process.arch} Node ${process.versions.node}`);
   } else if (milestone) {
     // Keep --plan's direct M5 handoff; --milestone also checks the resume command.
     await verifyMilestone({pi,extension,env,project,agent,provider,fingerprint,resume:!planning});
@@ -165,7 +167,7 @@ try {
     assert.match(summary,/not resumable/i);
     await inspect(local,'/pi-resume managed-smoke',/^Managed milestone blocked:/);
     const requests = provider.verify();
-    const tools = ['contact_supervisor', 'find', 'grep', 'ls', 'read', 'structured_output'];
+    const tools = ['find', 'grep', 'ls', 'read', 'structured_output'];
     assert.deepEqual(requests[0].inventory, [...tools, 'bash', 'edit', 'write'].sort());
     assert.deepEqual(requests[2].inventory, [...tools, 'watchdog_diff'].sort());
     const artifacts = readdirSync(scratch, {recursive:true});

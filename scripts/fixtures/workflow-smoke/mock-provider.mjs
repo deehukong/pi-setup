@@ -15,7 +15,7 @@ const gateReport = 'Synthetic gate review report\n\n```acceptance-report\n' + JS
 
 // OpenAI-compatible SSE, but only on loopback. Record only tool names and
 // fixture observations, not request bodies, prompts, or headers.
-export async function startMockProvider({managed = false, milestone = false, reportUsage, beforeReview = () => {}, planReply, scenarioReply} = {}) {
+export async function startMockProvider({managed = false, milestone = false, reportUsage, beforeReview = () => {}, planReply, scenarioReply, parentReply} = {}) {
   const typedReply = scenarioReply ?? planReply;
   const requests = [];
   let reviews = 0;
@@ -35,7 +35,8 @@ export async function startMockProvider({managed = false, milestone = false, rep
       let delta;
       if (model === 'parent') {
         parentRequests++;
-        assert(messages.some(message => /Workflow run:/.test(JSON.stringify(message.content))), 'Unexpected parent prompt');
+        if (parentReply) delta = parentReply(messages);
+        else assert(messages.some(message => /Workflow run:/.test(JSON.stringify(message.content))), 'Unexpected parent prompt');
         if (lateStarted || delayedParent) {
           const result = messages.find(message => message.role === 'tool');
           if (!result && (lateStarted || !delayedParent.sent)) {

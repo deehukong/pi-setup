@@ -98,7 +98,7 @@ export function standaloneChecks({pi,extension,env,project,agent,git,run,fingerp
     assert.match(task,/Host node --test: 1\/1 passed, no skips\./);
     assert(task.includes(expected.snapshot.revision));
     assert.equal(task.split('\n').at(-1),expected.snapshot.changes);
-    assert.deepEqual(inventory,['contact_supervisor','find','grep','ls','read','structured_output','watchdog_diff']);
+    assert.deepEqual(inventory,['find','grep','ls','read','structured_output','watchdog_diff']);
     if (turn===0) {
       assert(!reviews.has(revision),'Review authorization reused across invocations');
       reviews.add(revision);

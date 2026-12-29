@@ -152,6 +152,12 @@ Only the integrated source can pass the two fixed Node gates and one independent
 
 The setup CLI can print a single POSIX shell line for an existing profile and project. It reuses the default bootstrap plan, receipt and executable selection and checks Git metadata, not project contents or execution history. It does not invoke Pi, modify the package manifest or install a launcher. Only the operator can run the reviewed line. Native `--agent-dir` selects the profile; `-e` adds the existing extension for that process only. Pi owns interactive startup and trust. None of these checks creates an execution credential or changes the status or recovery rules. See [M16 evidence](docs/m16-verification.md).
 
+### M17 managed clarification boundary
+
+The managed session still refuses every parent tool call during dispatch, uncertainty and native wake turns. The existing upstream capability ceiling excludes `contact_supervisor` for all managed children. M15 checks that the pinned built-ins requested it but that it alone was removed. No reply routing, new role or resumed process is involved.
+
+Only M4 may collect new requirement details. A typed question consumes a Worker attempt and must pass the ordinary terminal checks with the approved workspace unchanged. The claim stays held across the timed question and fresh scope confirmation. A new attempt uses the same journal and remaining corrections. File-backed and clarified reviews bind the exact scope, invocation, attempt, revision, test counts and changes. Private M4 state stores a scope digest, not raw requirements or answers. See [M17 evidence and recovery](docs/m17-verification.md).
+
 ## Knowledge lifecycle
 
 The [on-demand Markdown index](knowledge/README.md) links existing guidance and native skills. Capture reusable lessons as private proposals. Remove identifying project details, check for duplicates, document scope, alternatives, evidence and last verification, and require explicit human approval of the sanitized text. Never harvest sessions automatically.

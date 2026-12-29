@@ -1,6 +1,6 @@
 # Pi Setup delivery plan
 
-**M0–M16 are published through `45f9683`.** Hosted verification passed through M15 and remains pending for M16. The fixes `fdea5af` and [`920361a`](docs/m4-verification.md#post-checkpoint-remediation) supersede the defective checkpoints `0433c6c` and `3f4afd7` respectively. See [M8](#m8--audit-and-consolidate-managed-workflows) for additional findings on the published baseline. M16 is the final milestone in this plan. Approve implementation one milestone at a time. Do not use the live Pi installation as a test fixture.
+**M0–M16 are published through `45f9683`.** Hosted verification passed through M15 and remains pending for M16. The fixes `fdea5af` and [`920361a`](docs/m4-verification.md#post-checkpoint-remediation) supersede the defective checkpoints `0433c6c` and `3f4afd7` respectively. See [M8](#m8--audit-and-consolidate-managed-workflows) for additional findings on the published baseline. M17 is a separately requested reliability follow-up. Approve implementation one milestone at a time. Do not use the live Pi installation as a test fixture.
 
 ## M0 — Repository foundation
 
@@ -136,6 +136,12 @@ The [CI correction](docs/m13-verification.md#hosted-ci-correction) supplies Go e
 - [x] Verify opt-in discovery, recovery compatibility and clean release checkouts. See [M16 evidence](docs/m16-verification.md).
 
 The [M16 hosted run](https://github.com/deehukong/pi-setup/actions/runs/52412783591) finished with seven of eight jobs passing. See the [CI timing follow-up](docs/m16-verification.md#ci-timing-follow-up) for the local reproduction and outstanding hosted check.
+
+## M17 — Managed workflow reliability
+
+- [x] Reproduce the blocked native `subagent_reply` before production changes. Remove live supervisor requests from managed child capabilities without unlocking parent tools.
+- [x] Hand off exact inline or committed requirements, ask bounded human questions only after verified Worker settlement and require renewed consent. Preserve attempt, claim, test and review safeguards.
+- [x] Explain blocked states and safe recovery without granting replay or publication authority. See [M17 verification](docs/m17-verification.md).
 
 No further milestones, automatic updates, release tags or deployment steps are implied.
 

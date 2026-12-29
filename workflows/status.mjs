@@ -15,8 +15,21 @@ const hex = value => typeof value==='string' && /^[a-f0-9]{64}$/.test(value);
 const runId = value => typeof value==='string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value);
 const passed = counts => validTestCounts(counts) && counts.failed===0;
 const taskPhases = new Set(['admitted','worker','tests','tested','reviewer','reviewed','final','checked','approved','blocked']);
+const clarificationStops = new Map([
+  ['clarification_cancelled','Clarification cancelled, timed out or not approved.'],
+  ['clarification_invalid','Invalid answer. Use one printable line of at most 4000 UTF-8 bytes.'],
+  ['clarifications_exhausted','Requirements remain unclear after two answers.']
+]);
 const taskBlockReasons = new Set(['worker_not_completed','review_not_approved','corrections_exhausted','child_evidence_uncertain',
-  'interrupted','child_not_dispatched','invalid_evidence_or_drift']);
+  'interrupted','child_not_dispatched','invalid_evidence_or_drift',...clarificationStops.keys()]);
+
+export function implementationRecovery(reason) {
+  const clarification = clarificationStops.get(reason);
+  if (clarification) return `${clarification} ID spent; not resumable. Inspect the diff and private evidence. Resolve scope before proposing new work.`;
+  if (reason==='interrupted' || reason==='child_evidence_uncertain') return 'Preserve the claim. Check native and test processes privately. Never replay uncertain work.';
+  if (reason==='worker_not_completed') return 'Worker stopped. Check the supplied requirements for missing decisions; no chat history is shared.';
+  return 'Preserve the diff and inspect private evidence. Do not reuse the ID or reset corrections.';
+}
 
 function taskStatus(root,id) {
   const file = join(root,`${digest(id)}.json`);
@@ -38,6 +51,11 @@ function taskStatus(root,id) {
       (verdict===null || ['approve','changes_requested','blocked'].includes(verdict) && passed(tests)) &&
       (finalTests===null || validTestCounts(finalTests) && verdict==='approve')) &&
     readWorkflowEvidence(file,recordLimit)===text)) return unavailable;
+  if (phase==='blocked' && clarificationStops.has(reason)) {
+    if (!attempt || children.length!==attempt || tests!==null || verdict!==null || finalTests!==null ||
+        (reason==='clarifications_exhausted')!==(attempt===3)) return unavailable;
+    return `Task blocked. ${implementationRecovery(reason)}`;
+  }
   if (phase!=='approved') return 'Task blocked or incomplete; not resumable. Inspect private evidence.';
   // The final attempt needs both child roles and two passing checks. Each
   // previous attempt consumed at least one child and at most two.

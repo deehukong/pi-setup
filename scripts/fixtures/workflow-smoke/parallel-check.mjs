@@ -42,7 +42,7 @@ test('requires both lanes',()=>{
     const {cwd,start,arrived,both,kind} = attempt;
     attempt.claim ??= read(active(cwd));
     assert.equal(read(active(cwd)),attempt.claim);
-    assert(!inventory.some(name=>name.startsWith('subagent')));
+    assert(!inventory.some(name=>name.startsWith('subagent') || name==='contact_supervisor'));
     assert(!existsSync(join(cwd,report)));
     if (revision) {
       assert(['success','verdict'].includes(kind));

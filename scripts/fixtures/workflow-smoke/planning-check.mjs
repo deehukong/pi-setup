@@ -91,7 +91,7 @@ export async function verifyPlanning({pi,extension,env,project,agent,fingerprint
   const provider = await startMockProvider({managed:true,planReply({task,revision,inventory,turn,toolResults,call}) {
     assert(task.includes('FIXTURE:planning'));
     assert(inventory.includes('read') && inventory.includes('structured_output'));
-    const allowed = ['read','grep','find','ls','contact_supervisor','structured_output',...(revision ? ['watchdog_diff'] : [])];
+    const allowed = ['read','grep','find','ls','structured_output',...(revision ? ['watchdog_diff'] : [])];
     assert(inventory.every(name=>allowed.includes(name)),JSON.stringify(inventory));
     if (turn===0) {
       if (revision) {

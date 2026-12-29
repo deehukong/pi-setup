@@ -22,7 +22,7 @@ const findings = [
 const assumption = 'Unverified conjecture about the CLI.';
 const focus = 'Look for mismatches in the fixture.';
 const audit = `/pi-audit ${focus}`;
-const readTools = ['contact_supervisor','find','grep','ls','read','structured_output','watchdog_diff'];
+const readTools = ['find','grep','ls','read','structured_output','watchdog_diff'];
 
 // Do not resolve a command from a provider response or a wake notice. Wait for
 // both its own RPC reply and its terminal notification before the next prompt.
@@ -96,7 +96,7 @@ export function auditChecks({pi,extension,project,agent,env,fingerprint}) {
     const auditBinding = /Audit revision ([a-f0-9]{64})\./.exec(task)?.[1];
     const stage = auditBinding ? 'audit' : task.includes('Implement the requested change') ? 'worker' :
       task.includes('Host node --test:') ? 'review' : 'verify';
-    assert.deepEqual(inventory,stage==='worker' ? ['bash','contact_supervisor','edit','find','grep','ls','read','structured_output','write'] : readTools);
+    assert.deepEqual(inventory,stage==='worker' ? ['bash','edit','find','grep','ls','read','structured_output','write'] : readTools);
     if (turn===0) {
       stages.push(stage);
       if (stage==='audit' || stage==='verify') {

@@ -27,13 +27,13 @@ function fixture(t, {pair, role = 'worker'} = {}) {
   }
   const worker = role === 'worker';
   const stageKeys = worker ? keys : ['parallel-review'];
-  const allowedTools = ['read','grep','find','ls','contact_supervisor',...(worker ? ['bash','edit','write'] : ['watchdog_diff'])];
+  const allowedTools = ['read','grep','find','ls',...(worker ? ['bash','edit','write'] : ['watchdog_diff'])];
   const capabilitySources = ['pi-setup.implementation'];
   const runtimeExtensions = [join(agentDir,'npm','node_modules','pi-subagents','src','subagent-prompt-runtime.js')];
   const runtimeIds = runtimeExtensions.map(path => `sha256:${hash(path).slice(0,16)}`);
   const authority = {allowedTools,capabilitySources,runtimeExtensions};
   const ceiling = {version:1,allowedTools:[...allowedTools].sort(),allowedAgents:[role],denyExtensions:true,sources:capabilitySources};
-  const audit = {ceiling,requestedTools:allowedTools,effectiveTools:[...allowedTools,'structured_output'],removedTools:[],
+  const audit = {ceiling,requestedTools:[...allowedTools,'contact_supervisor'],effectiveTools:[...allowedTools,'structured_output'],removedTools:['contact_supervisor'],
     internalTools:['structured_output'],extensionsDenied:true,removedExtensionCount:0,requestedMcpToolCount:0,
     effectiveMcpTools:[],agentAllowed:true,agentRestrictionSources:capabilitySources};
   const extensionProjection = {version:1,source:'launch-resolved',disableAmbientExtensions:true,runtime:runtimeIds,
@@ -396,6 +396,8 @@ test('verifiedParallelChildren and verifiedParallelReviewer require the approved
       ['child step expands effective authority despite clean run audit', (_input,child,step) => {
         step.capabilityAudit.effectiveTools.push(role === 'worker' ? 'subagent_workflow' : 'write');
       }],
+      ['supervisor removal missing', (_input,child) => { child.capabilityAudit.removedTools = []; }],
+      ['supervisor tool still available', (_input,child) => { child.capabilityAudit.effectiveTools.push('contact_supervisor'); }],
       ['child run drops a required tool despite clean step audit', (_input,child) => { child.capabilityAudit.effectiveTools.pop(); }],
       ['matching audits omit a required tool', (_input,child,step) => {
         for (const row of [child,step]) row.capabilityAudit.effectiveTools.pop();

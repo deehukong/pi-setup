@@ -94,6 +94,8 @@ jobs:
           node scripts/smoke.mjs "$cache"
           node scripts/workflow-smoke.mjs "$cache"
           node scripts/workflow-smoke.mjs "$cache" --managed
+          node scripts/workflow-smoke.mjs "$cache" --clarification
+          (umask 077; node scripts/workflow-smoke.mjs "$cache" --clarification)
           node scripts/workflow-smoke.mjs "$cache" --milestone
           node scripts/workflow-smoke.mjs "$cache" --continuous
           node scripts/workflow-smoke.mjs "$cache" --parallel

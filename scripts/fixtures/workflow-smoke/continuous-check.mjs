@@ -44,7 +44,7 @@ export function continuousChecks({pi,extension,env,project,agent,fingerprint,git
     }
     const taskIndex = Math.max(0,reviews-1);
     const current = plan.tasks[taskIndex];
-    assert(current && turn<=1 && !inventory.some(name=>name.startsWith('subagent')));
+    assert(current && turn<=1 && !inventory.some(name=>name.startsWith('subagent') || name==='contact_supervisor'));
     claim ??= read(active);
     assert.equal(read(active),claim);
     assert.equal(receipts().at(-1).taskId,current.id);
