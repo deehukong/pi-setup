@@ -158,6 +158,12 @@ The managed session still refuses every parent tool call during dispatch, uncert
 
 Only M4 may collect new requirement details. A typed question consumes a Worker attempt and must pass the ordinary terminal checks with the approved workspace unchanged. The claim stays held across the timed question and fresh scope confirmation. A new attempt uses the same journal and remaining corrections. File-backed and clarified reviews bind the exact scope, invocation, attempt, revision, test counts and changes. Private M4 state stores a scope digest, not raw requirements or answers. See [M17 evidence and recovery](docs/m17-verification.md).
 
+### M18 observation boundary
+
+`workflows/progress.mjs` scopes display-only events to one asynchronous command. The UI receives fixed stage names, elapsed time, counts and validated failure categories. No observation grants a transition. The executor still owns all checks, approvals, attempts and writes. No progress state survives restart.
+
+`/pi-status claim [task-id]` is a separate read-only inspection, not a relaxed ordinary status check. `extensions/claim-inspection.mjs` matches the active token to the exact M4/M12 journal and checks existing local native projections for the last recorded child. It reuses the runner validator without replacing the stronger live comparison against the targeted workflow proof. A positive result is deliberately limited to a historical runner closure. It cannot establish the absence of later children or surviving tests. See [M18 limits](docs/m18-verification.md).
+
 ## Knowledge lifecycle
 
 The [on-demand Markdown index](knowledge/README.md) links existing guidance and native skills. Capture reusable lessons as private proposals. Remove identifying project details, check for duplicates, document scope, alternatives, evidence and last verification, and require explicit human approval of the sanitized text. Never harvest sessions automatically.

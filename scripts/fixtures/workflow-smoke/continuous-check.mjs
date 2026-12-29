@@ -136,10 +136,18 @@ export function continuousChecks({pi,extension,env,project,agent,fingerprint,git
       assert(terminal.includes(`Stop: ${stop}`),terminal);
       assert.equal(stopping.calls,2);
       if (wrongFile) assert.match(terminal,/Reason: out_of_scope\b/);
+      else {
+        assert.doesNotMatch(terminal,/pinned roles/);
+        assert.match(terminal,stop==='token_limit' ? /reported token limit reached/i : /usage could not be verified/i);
+      }
       assert.doesNotMatch(terminal,/partial work|second\.txt|Fixture first/);
       assert.equal(read(join(cwd,wrongFile?'second.txt':'first.txt')),'partial work');
       assert(!existsSync(join(cwd,wrongFile?'first.txt':'second.txt')) && !existsSync(join(cwd,report)));
-      await inspect(localStop,'/pi-status milestone example',/^Managed status:.*milestone blocked/i);
+      const history = await inspect(localStop,'/pi-status milestone example',/^Managed status:.*milestone blocked/i);
+      if (!wrongFile) {
+        assert.match(history,/original.*metering.*limits/i);
+        assert.doesNotMatch(history,/pinned roles|token limit reached|usage could not be verified/i);
+      }
       await inspect(localStop,'/pi-resume example',/^Managed milestone blocked:/);
       assert.equal(provider.verify().length,18+stops.indexOf(stop)*2);
     }

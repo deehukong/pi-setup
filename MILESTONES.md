@@ -1,6 +1,6 @@
 # Pi Setup delivery plan
 
-**M0–M16 are published through `45f9683`.** Hosted verification passed through M15 and remains pending for M16. The fixes `fdea5af` and [`920361a`](docs/m4-verification.md#post-checkpoint-remediation) supersede the defective checkpoints `0433c6c` and `3f4afd7` respectively. See [M8](#m8--audit-and-consolidate-managed-workflows) for additional findings on the published baseline. M17 is a separately requested reliability follow-up. Approve implementation one milestone at a time. Do not use the live Pi installation as a test fixture.
+**M0–M17 are published through `fa2f48e`.** Hosted verification passed through M15 and remains pending for M16. M17 was published with `[skip ci]` after local verification. The fixes `fdea5af` and [`920361a`](docs/m4-verification.md#post-checkpoint-remediation) supersede the defective checkpoints `0433c6c` and `3f4afd7` respectively. See [M8](#m8--audit-and-consolidate-managed-workflows) for additional findings on the published baseline. M17 and M18 are separately requested follow-ups. Approve implementation one milestone at a time. Do not use the live Pi installation as a test fixture.
 
 ## M0 — Repository foundation
 
@@ -142,6 +142,12 @@ The [M16 hosted run](https://github.com/deehukong/pi-setup/actions/runs/52412783
 - [x] Reproduce the blocked native `subagent_reply` before production changes. Remove live supervisor requests from managed child capabilities without unlocking parent tools.
 - [x] Hand off exact inline or committed requirements, ask bounded human questions only after verified Worker settlement and require renewed consent. Preserve attempt, claim, test and review safeguards.
 - [x] Explain blocked states and safe recovery without granting replay or publication authority. See [M17 verification](docs/m17-verification.md).
+
+## M18 — Managed workflow recovery and observability
+
+- [x] Display command-local stages, roles, elapsed time and applicable remaining correction budgets. Do not persist progress or use it to drive execution.
+- [x] Add read-only claim inspection. Distinguish observed termination of a specific recorded child from an unresolved dispatch or test. No automatic unlocking or replay.
+- [x] Summarize gate failures without exposing private output. Verify progress, evidence handling and recovery on disposable systems. See [M18 verification](docs/m18-verification.md).
 
 No further milestones, automatic updates, release tags or deployment steps are implied.
 

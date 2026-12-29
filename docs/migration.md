@@ -50,6 +50,8 @@ M9 requires no settings migration. The [planning command](../README.md#managed-p
 
 [M16](m16-verification.md) does not require a migration. The optional `launch-recipe` reads the existing bootstrap evidence for the default repository tiers. No shell alias, profile or registration is changed. A saved line can become stale. Discard it after changing the profile, project, runtime, checkout or environment. Resolve pending verification separately; never restore an older receipt or clear a project claim to print a command. Older releases may not offer the helper; use the manual procedure for that reviewed release only.
 
+[M18](m18-verification.md) uses existing task, milestone and native records in place. An older or expired projection can be inconclusive. Do not restore, relocate or regenerate it. The progress line exists only during a command, and the optional standalone findings display is not saved permission. No settings or workflow state conversion is needed.
+
 ## Private runtime upgrade
 
 Only the reviewed Pi 1.11.0 → 1.12.0 private runtime transition with pi-subagents 0.91.0 is supported. `upgrade --check` requires the previous profile's valid verification and the same registered checkout path. A stage is a new executable tree, **not** a new agent directory. No credentials, sessions, tier ownership or package manager state are copied into it. Follow the [release and recovery guide](releases.md); migration of the runtime verification fingerprint and rollback both require a separate operator decision. Never restore stale settings over later edits.

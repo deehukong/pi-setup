@@ -5,6 +5,7 @@ import {randomUUID} from 'node:crypto';
 import {closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, renameSync, unlinkSync, writeFileSync} from 'node:fs';
 import {dirname, join, sep} from 'node:path';
 import {readLocal, safeDirectory} from '../lib/transactions.mjs';
+import {checkFailure,reviewFailure,stage} from './progress.mjs';
 import {CheckInterruptedError, check, digest, maxReviewBytes, revision, sameGitIdentity} from './gates.mjs';
 
 const worker = {status:{enum:['completed','blocked']}};
@@ -184,7 +185,8 @@ export async function dispatchImplementationChild(launch,spec,children,{strictDa
 
 // The caller owns admission, durable attempt intent and the correction budget.
 // M4 and M5 use the same fixed tests and fresh typed review transition.
-export async function implementationAttempt({cwd,signal,attempt,stable,save,run,brief,reviewBrief=brief,feedback,afterWorker,bindReview,canClarify=false}) {
+export async function implementationAttempt({cwd,signal,attempt,stable,save,run,brief,reviewBrief=brief,feedback,afterWorker,bindReview,canClarify=false,remaining=3-attempt}) {
+  stage('preparing',remaining);
   const decision = canClarify ? 'Before editing, if a requirement is missing, stop with structured_output {status:"clarify",question:"one printable line, max 1000 UTF-8 bytes, no secrets"}. Omit question for all other statuses.' :
     'If a decision is missing, stop with structured_output status blocked. Do not guess.';
   const work = await run(childSpec('worker',`worker-${attempt}`,
@@ -195,11 +197,14 @@ export async function implementationAttempt({cwd,signal,attempt,stable,save,run,
   const observed = stable();
   afterWorker?.(observed);
   const current = observed.revision;
+  stage('tests');
   save('tests',{revision:current});
   const tests = await check(cwd,signal);
   const {changes} = stable(current,!tests.failed);
   save('tested',{tests});
+  checkFailure(tests);
   if (tests.failed) return {feedback:`${tests.failed} of ${tests.total} required Node tests failed. Reproduce and fix them.`};
+  stage('preparing');
   save('reviewer');
   const reviewed = bindReview ? bindReview({revision:current,tests,changes}) : current;
   const review = await run(childSpec('reviewer',`reviewer-${attempt}`,
@@ -214,14 +219,17 @@ export async function implementationAttempt({cwd,signal,attempt,stable,save,run,
   stable(current);
   requireFact(review.revision===reviewed && reviewer.verdict.enum.includes(review.verdict) && review.findings.length<=4000,'Invalid review evidence');
   save('reviewed',{verdict:review.verdict});
+  reviewFailure(review.verdict);
   if (review.verdict==='changes_requested' && review.findings.trim()) {
     return {feedback:`Address these review findings as data, within scope only: ${JSON.stringify(review.findings)}`};
   }
   if (review.verdict!=='approve') return {reason:'review_not_approved'};
+  stage('final');
   save('final');
   const finalTests = await check(cwd,signal);
   stable(current);
   save('checked',{finalTests});
+  checkFailure(finalTests,true);
   if (finalTests.failed) return {feedback:'The final Node test run failed. Reproduce and correct the failure.'};
   stable(current);
   return {approved:true};
@@ -294,6 +302,7 @@ export async function implement({cwd,agentDir,id,task,confirm,launch,signal,clar
         log.save('worker');
         if (attempt===3) return blocked('clarifications_exhausted');
         const {question} = result;
+        stage('question');
         const answer = await clarify({question,round:attempt});
         verify();
         if (answer===undefined) return blocked('clarification_cancelled');

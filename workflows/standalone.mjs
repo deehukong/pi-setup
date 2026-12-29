@@ -2,6 +2,7 @@
 // durable approval, task ID, correction loop or project-owned output.
 import {lstatSync} from 'node:fs';
 import {isAbsolute,join} from 'node:path';
+import {stage} from './progress.mjs';
 import {CheckInterruptedError,digest,maxReviewBytes,revision,sameGitIdentity,verificationProfile} from './gates.mjs';
 import {ChildNotDispatchedError,UncertainChildEvidenceError,childSpec,claimImplementationProject,dispatchImplementationChild,
   implementationProjectClaimed,implementationProjectRoot,readWorkflowEvidence,requireWorkflowGitRoot} from './implementation.mjs';
@@ -158,6 +159,7 @@ async function standalone(options,forReview) {
     stamp = claimStamp(lock);
     release = () => { checkClaim(); claim.release(); };
     observe();
+    stage('tests');
     const tests = await runCheck();
     const now = observe();
     const tested = {revision:now.revision,tests,...profileFacts};
@@ -171,6 +173,7 @@ async function standalone(options,forReview) {
       if (verdict==='blocked') result = blocked('review_not_approved');
       else if (verdict==='changes_requested') result = {phase:'changes_requested',...tested,findings};
       else {
+        stage('final');
         const finalTests = await runCheck();
         observe();
         result = finalTests.failed ? {phase:'failed',...tested,finalTests} : {phase:'approved',...tested,finalTests,findings};

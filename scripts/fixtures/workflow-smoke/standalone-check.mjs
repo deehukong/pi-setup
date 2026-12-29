@@ -20,15 +20,15 @@ test('fixture check',()=>{
 });
 `;
 
-export async function request({pi,extension,project,env},message,{consent,phase,revision,failAt,command='node --test --test-reporter=tap'}) {
+export async function request({pi,extension,project,env},message,{consent,phase,revision,failAt,show=false,command='node --test --test-reporter=tap'}) {
   const review = message.startsWith('/pi-review');
   const label = review ? 'review' : 'verification';
   const child = spawn(process.execPath,[pi,'--mode','rpc','-e',extension],{
     cwd:project,env:{...env,FIXTURE_FAIL_AT:String(failAt ?? 0)},stdio:['pipe','pipe','pipe'],timeout:command.startsWith('go test') ? 300000 : 90000
   });
   const closed = once(child,'close');
-  let response,terminal,prompt,problem,stderr='';
-  const notices = [];
+  let response,terminal,prompt,disclosure,problem,stderr='';
+  const notices = [], progress = [];
   child.stderr.setEncoding('utf8').on('data',data=>{stderr+=data;});
   child.stdin.on('error',error=>{problem ??= error;});
   createInterface({input:child.stdout,crlfDelay:Infinity}).on('line',line=>{
@@ -39,6 +39,7 @@ export async function request({pi,extension,project,env},message,{consent,phase,
         response = true;
       }
       if (entry.type!=='extension_ui_request') return;
+      if (entry.method==='setStatus' && entry.statusKey==='pi-setup.progress') progress.push(entry.statusText);
       if (entry.method==='notify') {
         notices.push(entry.message);
         if (entry.message.startsWith(`Standalone ${label} `)) {
@@ -46,6 +47,11 @@ export async function request({pi,extension,project,env},message,{consent,phase,
           terminal = entry.message;
           child.stdin.end();
         }
+      } else if (entry.method==='select' && entry.title==='Show private Reviewer findings?') {
+        assert(phase==='changes_requested' && prompt && !disclosure);
+        assert.deepEqual(entry.options,['Keep redacted','Show untrusted findings']);
+        disclosure = true;
+        child.stdin.write(JSON.stringify({type:'extension_ui_response',id:entry.id,value:entry.options[Number(show)]})+'\n');
       } else if (entry.method==='confirm') {
         assert(!prompt && consent!==undefined,'Unexpected confirmation');
         assert.equal(entry.title,`Approve standalone ${label}?`);
@@ -72,9 +78,16 @@ export async function request({pi,extension,project,env},message,{consent,phase,
   assert.doesNotMatch(notices.join('\n'),/private-test-diagnostic|private-change-text/);
   if (phase==='passed' || phase==='approved') assert(terminal.includes(revision),diagnostics);
   if (phase==='changes_requested') {
-    assert.match(terminal,/untrusted text/i);
-    assert(terminal.includes(JSON.stringify(finding)),diagnostics);
+    assert(disclosure);
+    assert.match(terminal,/Reviewer requested changes/);
+    assert(!terminal.includes(finding));
+    assert.equal(notices.some(text=>text.includes(JSON.stringify(finding)) && text.includes('untrusted text')),show);
   }
+  const stages = progress.join('\n');
+  assert.doesNotMatch(stages,/private|fixture|Worker|correction/i);
+  if (phase==='approved') assert.match(stages,/Initial check.*Reviewer.*Final check/s);
+  if (phase==='passed') assert.match(stages,/Initial check/);
+  if (phase==='cancelled') assert.doesNotMatch(stages,/Initial check/);
   if (failAt) assert.match(terminal,/0\/1 passed, 1 failed/);
   if (phase==='approved' || phase==='passed') assert.match(terminal,/1\/1 passed, 0 failed/);
   return terminal;
@@ -111,7 +124,7 @@ export function standaloneChecks({pi,extension,env,project,agent,git,run,fingerp
       findings:verdict==='approve'?'':finding}});
   }
   async function verify(provider,settings) {
-    async function attempt(message,phase,{consent,checks=0,child=false,pager=false,stale=false,fail=0,lost=false,claimed=false}={}) {
+    async function attempt(message,phase,{consent,checks=0,child=false,pager=false,show=false,stale=false,fail=0,lost=false,claimed=false}={}) {
       const snapshot = fingerprint();
       const log = tests();
       const before = provider.verify().length;
@@ -119,7 +132,7 @@ export function standaloneChecks({pi,extension,env,project,agent,git,run,fingerp
       expected = child ? {snapshot,phase,stale,firstCheck:log+marker,focused:message.includes(focus)} : undefined;
       const entry = lost ? 'lost-spawn-reply.ts' : pager ? 'planning-pages.ts' : null;
       const result = await request({pi,extension:entry?join(import.meta.dirname,entry):extension,project,env},message,
-        {phase,consent,revision:snapshot.revision,failAt:fail ? log.length/marker.length+fail : 0});
+        {phase,consent,show,revision:snapshot.revision,failAt:fail ? log.length/marker.length+fail : 0});
       const requests = provider.verify().slice(before);
       if (!child) assert.equal(provider.requestCount,calls);
       assert.deepEqual(requests.map(r=>r.turn),child ? [0,1] : []);
@@ -146,6 +159,7 @@ export function standaloneChecks({pi,extension,env,project,agent,git,run,fingerp
     await attempt(review,'cancelled',{consent:false,pager:true});
     await attempt(review,'failed',{consent:true,checks:1,fail:1});
     await attempt(review,'changes_requested',{consent:true,checks:1,child:true});
+    await attempt(review,'changes_requested',{consent:true,checks:1,child:true,show:true});
     await attempt(review,'blocked',{consent:true,checks:1,child:true,stale:true});
     await attempt(review,'failed',{consent:true,checks:2,child:true,fail:2});
     await attempt('/pi-review','approved',{consent:true,checks:2,child:true});
@@ -153,7 +167,7 @@ export function standaloneChecks({pi,extension,env,project,agent,git,run,fingerp
     const claim = readFileSync(join(root,'active'));
     await attempt(verify,'blocked',{claimed:true});
     assert.deepEqual(readFileSync(join(root,'active')),claim);
-    assert.equal(reviews.size,5);
+    assert.equal(reviews.size,6);
     console.log('Verified local-only checks, explicit consent, exact review evidence, denied writes, findings, stale verdict, failed gates and lost reply.');
   }
   return {prepare:()=>write('fixture.test.mjs',testSource),reply,verify};

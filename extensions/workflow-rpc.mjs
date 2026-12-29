@@ -125,37 +125,50 @@ function correlatedReportedTokens(value, result) {
   return Number.isSafeInteger(total) && total > 0 ? total : undefined;
 }
 
-export function verifiedChild({status, completion, receipt, proof, child, childProof, spec, launchContractDigest, model, measureUsage = false}) {
+// The local archive and the live adapter must agree on step/trace identity.
+// This subset cannot authorize execution without the additional live checks.
+export function correlateRecordedChild({status,receipt,child,spec}) {
   const {key, agent} = spec;
   const value = status.workflow?.value;
   const runId = value?.runId;
   const entry = receipt.entries?.[key];
   const [summary] = receipt.workflowChildren?.children ?? [];
-  const [result] = completion.results ?? [];
   const [step] = status.steps ?? [];
   const [childStep] = child.steps ?? [];
-  const [process] = proof?.children ?? [];
   requireEvidence(status.state === 'complete' && receipt.workflowChildren.workflowState === 'completed' &&
     !status.workflow.failureKind && !status.workflow.reusedFrom && !status.workflow.stopCause && !status.workflow.resumeOrigin &&
     !receipt.hostSteps?.length && Object.keys(receipt.entries).length === 1 &&
-    [status.steps, receipt.workflowChildren.children, completion.results, child.steps].every(rows => rows?.length === 1),
+    [status.steps, receipt.workflowChildren.children, child.steps].every(rows => Array.isArray(rows) && rows.length === 1),
     'Unexpected workflow terminal inventory');
   const trace = status.workflow.trace;
   requireEvidence(trace?.length === 2 && trace.every(row => row.operation === 'run' && row.key === key && row.agent === agent && !row.reused) &&
     trace[0].state === 'started' && trace[1].state === 'completed' && trace[1].runId === runId &&
-    [value, entry, summary, result, step, childStep].every(row => row?.agent === agent) && isRunId(runId) &&
-    [entry.latestRunId, summary.runId, result.runId, step.runId, child.runId].every(id => id === runId) &&
-    [entry.key, summary.childId, result.workflowKey, step.workflowKey, child.workflowKey].every(id => id === key) &&
+    [value, entry, summary, step, childStep].every(row => row?.agent === agent) && isRunId(runId) &&
+    [entry.latestRunId, summary.runId, step.runId, child.runId].every(id => id === runId) &&
+    [entry.key, summary.childId, step.workflowKey, child.workflowKey].every(id => id === key) &&
     equal(entry.continuation?.runIds, [runId]) && child.parentWorkflowRunId === status.runId &&
     child.cwd === status.cwd && child.state === 'complete' && step.async === true && !step.reused &&
-    summary.state === 'completed' && result.status === 'completed' && result.success === true &&
-    value.asyncDir === result.asyncDir && !child.revivedFrom && (child.pendingAppends ?? 0) === 0,
+    summary.state === 'completed' && !child.revivedFrom && (child.pendingAppends ?? 0) === 0,
     'Uncorrelated or reused workflow child');
   requireEvidence(value.key === key && value.ok === true && !value.reused && !value.state && !value.interrupted &&
     !value.detached && !value.stopped && !value.error && !value.terminalOutcome &&
     [value.requestedContext, value.resolvedContext, entry.requestedContext, entry.resolvedContext, childStep.context].every(context => context === 'fresh') &&
     value.structuredOutput && typeof value.structuredOutput === 'object' && !Array.isArray(value.structuredOutput) &&
-    equal(value.structuredOutput, result.structuredOutput) && equal(value.structuredOutput, childStep.structuredOutput) &&
+    equal(value.structuredOutput, childStep.structuredOutput) && /^[0-9a-f]{64}$/.test(child.launchContractDigest) &&
+    childStep.launchContractDigest === child.launchContractDigest,'Unexpected child contract or typed output');
+  return value;
+}
+
+export function verifiedChild({status, completion, receipt, proof, child, childProof, spec, launchContractDigest, model, measureUsage = false}) {
+  const value = correlateRecordedChild({status,receipt,child,spec});
+  const {runId} = value;
+  const [process] = proof?.children ?? [];
+  const [childStep] = child.steps;
+  const [result] = completion.results ?? [];
+  requireEvidence(Array.isArray(completion.results) && completion.results.length === 1 && result?.agent === spec.agent &&
+    result.runId === runId && result.workflowKey === spec.key && result.status === 'completed' && result.success === true &&
+    value.asyncDir === result.asyncDir, 'Uncorrelated or reused workflow child');
+  requireEvidence(equal(value.structuredOutput, result.structuredOutput) &&
     /^[0-9a-f]{64}$/.test(launchContractDigest) && child.launchContractDigest === launchContractDigest &&
     childStep.launchContractDigest === launchContractDigest && equal(childStep.resolvedModel, model),
     'Unexpected child contract or typed output');

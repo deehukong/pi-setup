@@ -148,6 +148,7 @@ export function milestoneCheckpoint(root,plan,planDigest) {
   }
   return {
     get state() { return state; },
+    get blockedEvent() { return state?.phase==='blocked' ? structuredClone(events.at(-1)) : undefined; },
     get fingerprint() { return records.length ? digest(records.at(-1)) : null; },
     verifySnapshot,verify,
     append(claim,event) {

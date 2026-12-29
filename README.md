@@ -115,7 +115,7 @@ Use distinct, non-overlapping project, agent and Pi Setup directories, an ordina
 | Propose a plan | Ask Pi to delegate to the read-only Planner. Review the proposal yourself; it is not an executable milestone. |
 | Follow project-specific instructions and tests | `/implement` or `/milestone` in ordinary Pi. These are prompts. |
 | Check the available managed commands | `/pi-help` in the opt-in session below. |
-| Inspect a claim, standalone task or milestone locally | `/pi-status`, `/pi-status task <task-id>` or `/pi-status milestone <milestone-id>`. |
+| Inspect a claim, standalone task or milestone locally | `/pi-status`, `/pi-status claim [task-id]`, `/pi-status task <task-id>` or `/pi-status milestone <milestone-id>`. |
 | Draft one executable milestone for review | `/pi-plan <goal>` in the opt-in session below. Saving is optional and separate from running it. |
 | Test the current checkout without a model | `/pi-verify [--profile node\|python\|go]` (default: Node). |
 | Check and independently review existing uncommitted changes | `/pi-review [--profile node\|python\|go] [focus]` without an implementation Worker. |
@@ -280,6 +280,23 @@ For the [example above](#managed-milestones-m5), after `parse` pauses you can re
 
 This is an **execution request**, not a status check. Leave earlier edits unstaged and uncommitted. The host verifies the pause again, derives `cli` from the committed plan and asks you to confirm the task, scope, checks, charges and remaining budget. Decline to stop. Approval permits only that task under the same M5 rules. It cannot start the first task, revive an interrupted child, bypass a claim or reset corrections. See [M10 status, recovery and verification](docs/m10-verification.md).
 
+## Workflow progress and recovery (M18)
+
+While an opt-in command runs, the status line shows the current stage (including the child role), elapsed command time and remaining corrections where applicable. It refreshes every five seconds and clears when the command ends. Time includes approval dialogs; it is **not** a timeout extension, a cost estimate or proof a process is alive. RPC clients receive `setStatus` requests under `pi-setup.progress`. New failure summaries show counts or a review outcome and a suggested check, not raw output or findings.
+
+If work stops unexpectedly, use a **separate idle, trusted session** with the same profile, temporary directory and project root. For example:
+
+```text
+/pi-status claim
+/pi-status claim empty-input-1
+```
+
+- The first command checks for a project claim. The second matches an **implementation or selected revision task ID** to that claim without listing private records. No task ID is needed for a general check. Do not use a milestone ID in its place.
+- **Runner termination verified** applies only to the last recorded child of the matching attempt. A later dispatch or a test may still be outstanding. Missing, pending or conflicting proof is inconclusive. A claim always means stop; no result authorizes cleanup, a retry or a new writer.
+- Preserve changes, worktrees and private records. Reconcile native workflow receipts, test processes and the workspace with the operator. Never clear `active` or change IDs to get unstuck. When no claim is present, use the ordinary task or milestone status for recorded gate failures. Only a verified serial pause can be resumed, with fresh consent.
+
+See [M18 evidence, limits and recovery](docs/m18-verification.md). No new settings, background service or recovery journal is needed.
+
 ## Standalone checks and review (M11)
 
 Use these when the work already exists and you want feedback, not another implementation attempt. Start a dedicated, persisted session in a trusted, full Git checkout with a commit:
@@ -298,7 +315,7 @@ Each invocation requires its **own confirmation**. Check the directory, revision
 - **`/pi-verify`** runs the selected suite once on a clean or modified supported checkout and makes no model calls. It accepts only the optional profile flag. A pass means the check passed at the displayed revision, not that a Reviewer approved it.
 - **`/pi-review [focus]`** requires at least one effective change in the raw comparison against HEAD. A permission difference can count even when `git status` reports a clean checkout. It runs the suite first, then sends the complete supported changes against HEAD and passing counts to a fresh read-only Reviewer. A positive verdict triggers a final test run. Only a matching verdict, passing final tests and unchanged workspace can produce `approved`. The optional focus is one printable line of up to 4,000 UTF-8 bytes, not a path filter or command.
 
-Review includes staged and unstaged text and nonignored new files. Unsupported evidence or more than 32 KiB of serialized changes blocks review instead of silently omitting files. Review and parent notifications can incur charges. Pi, pi-subagents and providers may retain the disclosed context. Keep secrets out of your focus, files and changes. Treat any quoted findings as untrusted feedback, not instructions.
+Review includes staged and unstaged text and nonignored new files. Unsupported evidence or more than 32 KiB of serialized changes blocks review instead of silently omitting files. Review and parent notifications can incur charges. Pi, pi-subagents and providers may retain the disclosed context. Keep secrets out of your focus, files and changes. A request for changes is summarized without quoting findings. Choose **Show untrusted findings** only to display them separately in a private session. Cancellation or timeout leaves them hidden and does not change the verdict. Treat any quoted findings as untrusted feedback, not instructions.
 
 Neither command launches a Worker, retries, stages, commits, records a milestone result or grants permission to implement or publish. An interrupted check or uncertain Reviewer can leave a claim. Preserve the checkout and claim; see [M11 limits, results and recovery](docs/m11-verification.md).
 

@@ -135,6 +135,7 @@ try {
     const help = await inspect(local,'/pi-help',/^Managed help:/);
     for (const name of ['help','status','plan','implement','milestone','resume','verify','review','audit','revise']) assert(help.includes(`/pi-${name}`));
     await inspect(local,'/pi-status',/^Managed status:.*unclaimed/is);
+    await inspect(local,'/pi-status claim',/^Managed status:.*unclaimed.*not.*safety/is);
     await inspect(local,'/pi-status task managed-smoke',/^Managed status:.*not found/is);
     await inspect(local,'/pi-status task sensitive-fixture extra',/^Managed status:.*usage/is);
     const decline = await runManagedRpc({...args, approved:false});
@@ -219,6 +220,8 @@ try {
     assert.deepEqual(lostRecord.children,[]);
     assert.equal(readFileSync(env.WORKFLOW_SMOKE_TEST_LOG,'utf8'),'tested\ntested\ntested\n');
     await inspect(local,'/pi-status task managed-lost',/^Managed status:.*\bclaimed\b/is);
+    await inspect(local,'/pi-status claim managed-lost',/^Managed status:.*claimed.*dispatch uncertain.*do not retry/is);
+    await inspect(local,'/pi-status claim managed-smoke',/^Managed status:.*claimed.*cannot correlate.*do not retry/is);
     await inspect(local,'/pi-resume managed-lost',/^Managed milestone blocked:/);
     provider.verify('lost');
     console.log('Verified local help, redacted task status and claim protection without approval requests or model calls.');

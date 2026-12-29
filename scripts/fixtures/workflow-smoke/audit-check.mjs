@@ -41,6 +41,7 @@ async function session({pi,extension,project,env},body) {
     const label = auditing ? 'Project audit' : 'Selected revisions';
     send({id,type:'prompt',message});
     let response,terminal,prompt;
+    const progress = [];
     while (!response || !terminal) {
       const line = await lines.next();
       assert(!line.done,`Unexpected RPC exit during ${message}: ${stderr}`);
@@ -50,6 +51,7 @@ async function session({pi,extension,project,env},body) {
         response = true;
       }
       if (entry.type!=='extension_ui_request') continue;
+      if (entry.method==='setStatus' && entry.statusKey==='pi-setup.progress') progress.push(entry.statusText);
       if (entry.method==='notify') {
         assert(!entry.message.includes('private-source-witness'));
         if (entry.message.startsWith(`${label} `)) terminal = entry.message;
@@ -71,6 +73,7 @@ async function session({pi,extension,project,env},body) {
     }
     assert(terminal.startsWith(`${label} ${phase}:`),terminal);
     assert.equal(Boolean(prompt),consent!==undefined);
+    if (phase==='audited' && extension.endsWith('planning-pages.ts')) assert.match(progress.join('\n'),/Reviewer.*Viewing audit findings/s);
     return terminal;
   }
   try {

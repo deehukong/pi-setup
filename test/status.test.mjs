@@ -8,6 +8,7 @@ import {join} from 'node:path';
 import {digest,revision} from '../workflows/gates.mjs';
 import {implement} from '../workflows/implementation.mjs';
 import {workflowStatus} from '../workflows/status.mjs';
+import {inspectClaim} from '../extensions/claim-inspection.mjs';
 
 const id = 'private-task-id';
 const claimed = 'Project claimed; workflow status withheld.';
@@ -113,11 +114,77 @@ test('workflowStatus treats generated M4 approvals as historical and reports a b
   assert.equal(existsSync(f.marker),false);
 });
 
+test('M18 claim inspection is read-only and inconclusive on mismatched, linked and malformed records',async t=>{
+  const f = fixture(t);
+  const inspect = () => inspectClaim({cwd:f.cwd,agentDir:f.agentDir,id});
+  assert.match(inspect(),/unclaimed.*not.*safety/);
+  assert(!existsSync(f.agentDir));
+  await assert.rejects(f.run({observe(){throw Error('private dispatch');}}),/uncertain/);
+  const lock = join(f.root,'active'), token = readFileSync(lock,'utf8'), raw = readFileSync(f.file,'utf8');
+  const snapshot = () => {
+    const before = lstatSync(lock,{bigint:true});
+    const message = inspect();
+    assert.match(message,/termination uncertain.*do not retry/i);
+    assert.doesNotMatch(message,/private-|[a-f0-9]{16}|[a-f0-9]{8}-|runner termination verified/);
+    assert.equal(lstatSync(lock,{bigint:true}).ctimeNs,before.ctimeNs);
+    assert(!existsSync(f.marker));
+    return message;
+  };
+  assert.match(snapshot(),/Matching task.*Dispatch uncertain/);
+  assert.equal(readFileSync(f.file,'utf8'),raw);
+  assert.equal(readFileSync(lock,'utf8'),token);
+  writeFileSync(lock,randomUUID());
+  assert.doesNotMatch(snapshot(),/Matching task/);
+  writeFileSync(lock,token);
+  writeFileSync(f.file,raw.replace('{','{"run":"private-raw",'));
+  assert.doesNotMatch(snapshot(),/Matching task/);
+  writeFileSync(f.file,raw);
+  const copy = join(f.cwd,'../private-token');
+  writeFileSync(copy,token);
+  for (const create of [()=>symlinkSync(copy,lock),()=>linkSync(copy,lock),()=>mkdirSync(lock),()=>execFileSync('mkfifo',[lock])]) {
+    rmSync(lock,{recursive:true});
+    create();
+    assert.doesNotMatch(snapshot(),/Matching task/);
+  }
+});
+
+test('M18 status explains failed checks and review without reporting private text or granting a retry',async t=>{
+  for (const failure of ['initial','review','final']) {
+    const f = fixture(t);
+    const result = await implement({cwd:f.cwd,agentDir:f.agentDir,id,task:'SECRET',confirm:()=>true,launch:spec=>{
+      if (spec.agent==='worker') writeFileSync(join(f.cwd,'unit.test.cjs'),`require('node:test')('SECRET',()=>{
+        if (require('fs').existsSync('../fail')) throw Error('SECRET');
+      })`);
+      const flag = join(f.cwd,'../fail');
+      if (failure==='initial' || failure==='final' && spec.agent==='reviewer') writeFileSync(flag,'');
+      else rmSync(flag,{force:true});
+      return {agent:spec.agent,key:spec.key,ok:true,resolvedContext:'fresh',runId:randomUUID(),structuredOutput:
+        spec.agent==='worker'?{status:'completed'}:{verdict:failure==='review'?'changes_requested':'approve',
+          revision:revision(f.cwd).revision,findings:'SECRET'}};
+    }});
+    assert.equal(result.reason,'corrections_exhausted');
+    const before = readFileSync(f.file);
+    const text = f.status('task');
+    assert.match(text,/not resumable/i);
+    assert.match(text,/0 corrections remaining/);
+    assert.match(text,failure==='review' ? /Reviewer requested changes/ : new RegExp(`${failure} check: 1 of 1 failed`,'i'));
+    assert.doesNotMatch(text,/SECRET|private-|[a-f0-9]{16}/);
+    assert.deepEqual(readFileSync(f.file),before);
+  }
+});
+
 test('workflowStatus refuses malformed, contradictory, linked and oversized M4 evidence without echoing it',async t=>{
   const f = fixture(t);
   await f.run();
   const raw = readFileSync(f.file,'utf8');
   for (const [name,change] of [
+    ['worker with review',v=>Object.assign(v,{phase:'worker',children:[],verdict:'blocked',finalTests:null})],
+    ['untested review',v=>Object.assign(v,{phase:'reviewer',tests:null,verdict:null,finalTests:null})],
+    ['no Worker before check',v=>Object.assign(v,{phase:'tested',children:[],verdict:null,finalTests:null})],
+    ['no Reviewer before verdict',v=>Object.assign(v,{phase:'reviewed',children:[randomUUID()],verdict:'blocked',finalTests:null})],
+    ['final before approval',v=>Object.assign(v,{phase:'final',verdict:'changes_requested',finalTests:null})],
+    ['extra results for failed worker',v=>Object.assign(v,{phase:'blocked',reason:'worker_not_completed'})],
+    ['failed check before review',v=>Object.assign(v,{phase:'reviewer',tests:{total:1,failed:1,passed:0},verdict:null,finalTests:null})],
     ['missing final gate',value=>{value.finalTests=null;}],
     ['failing gate',value=>{value.tests={total:2,passed:1,failed:1};}],
     ['inconsistent counts',value=>{value.tests.passed=value.tests.total+1;}],

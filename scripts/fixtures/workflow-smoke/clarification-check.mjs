@@ -18,12 +18,14 @@ const fileText = `${task}\nKeep the text literal: "allow $(nothing)".\n`;
 export function clarificationChecks({pi,extension,env,project,agent,fingerprint}) {
   const root = join(agent,'pi-setup','implementation',digest(project));
   let asked, live;
-  async function exercise(provider,cancel) {
+  async function exercise(provider,cancel,interrupt=false) {
     asked = live = false;
-    const id = cancel ? 'cancel' : 'labels';
+    const id = cancel ? 'cancel' : interrupt ? 'interruption' : 'labels';
+    const runEnv = interrupt ? {...env,FIXTURE_INTERRUPT:'1',WORKFLOW_SMOKE_TEST_LOG:env.WORKFLOW_SMOKE_TEST_LOG+'.interrupt'} : env;
+    const progress = [];
     const journal = () => readFileSync(join(root,digest(id)+'.json'),'utf8');
     const entry = cancel ? extension : join(import.meta.dirname,'planning-pages.ts');
-    const child = spawn(process.execPath,[pi,'--mode','rpc','-e',entry],{cwd:project,env,timeout:60000});
+    const child = spawn(process.execPath,[pi,'--mode','rpc','-e',entry],{cwd:project,env:runEnv,timeout:60000});
     const result = once(child,'close');
     const send = data => child.stdin.write(JSON.stringify(data)+'\n');
     let terminal, failure, inputs = 0, confirmations = 0, denied = false;
@@ -40,6 +42,7 @@ export function clarificationChecks({pi,extension,env,project,agent,fingerprint}
           denied = true;
         }
         if (e.type!=='extension_ui_request') return;
+        if (e.method==='setStatus' && e.statusKey==='pi-setup.progress') progress.push(e.statusText);
         if (e.method==='confirm') {
           assert.equal(e.title,'Approve managed implementation?');
           if (cancel) assert(e.message.includes(task));
@@ -50,7 +53,7 @@ export function clarificationChecks({pi,extension,env,project,agent,fingerprint}
         }
         if (e.method==='input') {
           assert(e.title.includes(question) && e.timeout===120000);
-          assert(existsSync(join(root,'active')) && !existsSync(env.WORKFLOW_SMOKE_TEST_LOG));
+          assert(existsSync(join(root,'active')) && !existsSync(runEnv.WORKFLOW_SMOKE_TEST_LOG));
           assert.equal(JSON.parse(journal()).children.length,1);
           inputs++;
           send({type:'extension_ui_response',id:e.id,...cancel ? {cancelled:true} : {value:answer}});
@@ -66,14 +69,59 @@ export function clarificationChecks({pi,extension,env,project,agent,fingerprint}
     assert.ifError(failure);
     provider.verify();
     assert.equal(code,0);
-    assert.match(terminal,cancel ? /clarification_cancelled.*not resumable.*pi-status task cancel/ : /approved:/);
+    assert.match(terminal,cancel ? /clarification_cancelled.*not resumable.*pi-status task cancel/ : interrupt ? /blocked:.*interrupted/ : /approved:/);
+    assert.match(progress.join('\n'),/Worker.*2 corrections remaining.*Awaiting clarification/s);
+    assert.doesNotMatch(progress.join('\n'),/fixture|worker-write|requirements.md/i);
+    if (!cancel) assert.match(progress.join('\n'),/Awaiting clarification.*Awaiting confirmation.*Worker.*1 correction remaining.*Initial check/s);
     assert.equal(inputs,1);
     assert.equal(confirmations,cancel ? 1 : 2);
-    assert(!existsSync(join(root,'active')));
+    assert.equal(existsSync(join(root,'active')),interrupt);
     assert(![answer,question,task].some(text=>terminal.includes(text) || journal().includes(text)));
     if (cancel) {
       assert(!existsSync(env.WORKFLOW_SMOKE_TEST_LOG));
       await inspect({pi,extension,env,project,provider,fingerprint},'/pi-status task cancel',/Clarification cancelled.*not resumable/);
+    } else if (interrupt) {
+      const local = {pi,extension,env:runEnv,project,provider,fingerprint};
+      const claim = '/pi-status claim interruption';
+      await inspect(local,claim,/claimed.*Interrupted.*runner termination verified.*Overall termination uncertain.*do not retry/i);
+      // A missing or contradictory proof cannot establish even historical closure.
+      const original = journal(), record = JSON.parse(original), childId = record.children.at(-1);
+      const runs = join(env.TMPDIR,`pi-subagents-uid-${process.getuid()}`,'async-subagent-runs');
+      const childFile = join(runs,childId,'status.json');
+      const childRaw = readFileSync(childFile), childStatus = JSON.parse(childRaw);
+      assert.equal(childStatus.processTerminal.state,'observed');
+      childStatus.processTerminal.state = 'pending';
+      writeFileSync(childFile,JSON.stringify(childStatus));
+      await inspect(local,claim,/claimed.*No verified runner termination.*do not retry/i);
+      writeFileSync(childFile,childRaw);
+      const parentFile = join(runs,childStatus.parentWorkflowRunId,'status.json');
+      const raw = readFileSync(parentFile), parent = JSON.parse(raw);
+      const row = parent.workflowChildren.children[0];
+      assert.equal(row.runId,childId);
+      assert.equal(row.sessionFile,childStatus.sessionFile);
+      row.sessionFile = join(parent.sessionRoot,record.children[0],'run-0','session.jsonl');
+      writeFileSync(parentFile,JSON.stringify(parent));
+      await inspect(local,claim,/claimed.*No verified runner termination.*do not retry/i);
+      row.sessionFile = childStatus.sessionFile;
+      row.runId = record.children[0];
+      writeFileSync(parentFile,JSON.stringify(parent));
+      await inspect(local,claim,/claimed.*No verified runner termination.*do not retry/i);
+      row.runId = childId;
+      parent.workflow.value.asyncDir = join(runs,record.children[0]);
+      writeFileSync(parentFile,JSON.stringify(parent));
+      await inspect(local,claim,/claimed.*No verified runner termination.*do not retry/i);
+      writeFileSync(parentFile,raw);
+      // A final-check interruption must end with a Reviewer, never this Worker.
+      const journalFile = join(root,digest(id)+'.json');
+      const reviewer = JSON.parse(readFileSync(join(root,digest('labels')+'.json'))).children.at(-1);
+      writeFileSync(journalFile,JSON.stringify({...record,tests:{total:1,passed:1,failed:0},verdict:'approve',
+        children:[record.children[0],reviewer,childId]}));
+      await inspect(local,claim,/Matching task.*No verified runner termination.*do not retry/i);
+      writeFileSync(journalFile,original);
+      await inspect(local,claim,/runner termination verified.*Overall termination uncertain/i);
+      const proof = join(runs,childId,'process-terminal.json');
+      writeFileSync(proof,JSON.stringify({state:'pending',runId:childId}));
+      await inspect(local,claim,/claimed.*No verified runner termination.*do not retry/i);
     } else {
       assert(denied,'Parent reply bypassed the tool guard');
       assert.equal(new Set(JSON.parse(journal()).children).size,3);
@@ -113,6 +161,7 @@ export function clarificationChecks({pi,extension,env,project,agent,fingerprint}
     async verify(provider) {
       await exercise(provider,true);
       await exercise(provider,false);
+      await exercise(provider,false,true);
     }
   };
 }

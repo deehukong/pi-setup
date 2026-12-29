@@ -16,7 +16,7 @@ function terminalEvidence() {
   const sessionFile = '/agent/session.jsonl';
   const asyncDir = join('/tmp', runId);
   const receiptPath = join(asyncDir, 'workflow-receipt.json');
-  const resource = {kind:'workflow', version:1, name:'pi-setup.implementation.fixture', id:randomUUID(), invocation:'named', expansion:'resolved'};
+  const resource = {kind:'workflow', version:1, name:`pi-setup.implementation.${requestId}`, id:randomUUID(), invocation:'named', expansion:'resolved'};
   const launch = {requestId, data:{details:{runId, toolCallId, asyncDir, workflow:{resource}}}};
   const targeted = {success:true, data:{details:{runId, toolCallId, workflowReceiptPath:receiptPath}}};
   const agent = 'reviewer';
@@ -47,6 +47,97 @@ function terminalEvidence() {
   const proof = {version:1, kind:'workflow', runId, state:'observed', dispatchClosed:true, children:[structuredClone(childProof)]};
   return {launch, completion, targeted, status, receipt, sessionFile, cwd, child, childProof, proof, spec:{agent,key}, launchContractDigest, model};
 }
+
+function historicalEvidence() {
+  const f = terminalEvidence();
+  const inventory = f.receipt.workflowChildren;
+  inventory.version = 1;
+  const sessionRoot = f.status.sessionId.slice(0,-'.jsonl'.length);
+  const childRoot = join(sessionRoot,f.child.runId);
+  const session = {sessionFile:join(childRoot,'run-0','session.jsonl'),sessionName:'Reviewer: fixture'};
+  f.status.sessionRoot = sessionRoot;
+  Object.assign(f.child,{sessionId:f.status.sessionId,sessionFile:session.sessionFile,sessionDir:join(childRoot,`async-${f.child.runId}`)});
+  Object.assign(f.child.steps[0],session);
+  Object.assign(f.status.steps[0],session);
+  f.status.workflow.value.results = [{...session}];
+  Object.assign(inventory.children[0],session,{model:'fixture/child'});
+  f.status.workflowChildren = structuredClone(inventory);
+  delete f.status.workflowChildren.children[0].model; // the status projection can omit selection
+  f.child.processTerminal = structuredClone(f.childProof);
+  f.child.steps[0].processTerminal = {version:1,state:'not-started',runId:f.child.runId,
+    runnerProcessInstanceId:f.childProof.runnerProcessInstanceId};
+  return f;
+}
+
+test('M18 historical closure requires matching run-level proof and both native inventories',async t=>{
+  const {recordedTermination} = await import('../extensions/claim-inspection.mjs');
+  for (const [name,alter] of [
+    ['pre-closure step is not the terminal projection',null],
+    ['missing run projection',f=>{delete f.child.processTerminal;}],
+    ['pending run projection',f=>{f.child.processTerminal.state='pending';}],
+    ['different runner',f=>{f.child.processTerminal.runnerProcessInstanceId=randomUUID();}],
+    ['different observation',f=>{f.child.processTerminal.observedAt++;}],
+    ['absent status inventory',f=>{delete f.status.workflowChildren;}],
+    ['incomplete status inventory',f=>{f.status.workflowChildren.inventoryComplete=false;}],
+    ['wrong parent',f=>{f.status.workflowChildren.workflowRunId=randomUUID();}],
+    ['wrong tool call',f=>{f.status.workflowChildren.parentToolCallId=randomUUID();}],
+    ['nonterminal parent',f=>{f.status.workflowChildren.workflowState='running';}],
+    ['additional child',f=>{f.status.workflowChildren.children.push({});}],
+    ['different run',f=>{f.status.workflowChildren.children[0].runId=randomUUID();}],
+    ['different key',f=>{f.status.workflowChildren.children[0].childId='reviewer-2';}],
+    ['different role',f=>{f.status.workflowChildren.children[0].agent='worker';}],
+    ['pending child',f=>{f.status.workflowChildren.children[0].state='running';}],
+    ['conflicting selection',f=>{f.status.workflowChildren.children[0].model='other';}],
+    ['sibling status session',f=>{f.status.workflowChildren.children[0].sessionFile=join(f.status.sessionRoot,randomUUID(),'run-0','session.jsonl');}],
+    ['different receipt session',f=>{f.receipt.workflowChildren.children[0].sessionFile='/other';}],
+    ['different child session',f=>{f.child.sessionFile='/other';}],
+    ['different parent session',f=>{f.child.sessionId='/other';}],
+    ['different parent step session',f=>{f.status.steps[0].sessionFile='/other';}],
+    ['different result session',f=>{f.status.workflow.value.results[0].sessionFile='/other';}],
+    ['different session name',f=>{f.child.steps[0].sessionName='other';}],
+    ['missing inventory session',f=>{delete f.receipt.workflowChildren.children[0].sessionFile;}],
+    ['unknown receipt format',f=>{f.receipt.workflowChildren.version=2;}]
+  ]) await t.test(name,()=>{
+    const f = historicalEvidence();
+    const record = {attempt:1,phase:'final',tests:{total:1,passed:1,failed:0},verdict:'approve',finalTests:null,
+      children:[randomUUID(),f.child.runId]};
+    alter?.(f);
+    assert.equal(recordedTermination(f.cwd,'/tmp',record,f),!alter);
+  });
+});
+
+test('M18 native termination inspection requires correlated observed closure, not just a completed status',async ()=>{
+  const {recordedTermination} = await import('../extensions/claim-inspection.mjs');
+  for (const alter of [null,f=>{f.childProof.state='pending';},f=>{f.childProof.state='unknown';},
+    f=>{f.childProof.instances.push({...f.childProof.instances[0]});},f=>{f.childProof.runId=randomUUID();},
+    f=>{f.child.cwd='/other';},f=>{f.child.state='running';},f=>{f.child.workflowKey='reviewer-2';},
+    f=>{f.receipt.entries['reviewer-1'].latestRunId=randomUUID();},f=>{f.receipt.state='failed';},
+    f=>{f.status.workflow.value.asyncDir=join('/tmp',randomUUID());},
+    f=>{f.status.steps[0].runId=randomUUID();},f=>{f.status.workflow.trace[1].runId=randomUUID();},
+    f=>{f.receipt.workflowChildren.parentToolCallId=`rpc-spawn-${randomUUID()}`;},
+    f=>{f.status.steps.push(f.status.steps[0]);},f=>{f.status.workflow.trace[0].reused=true;},
+    f=>{f.status.workflow.value.interrupted=true;},f=>{f.child.pendingAppends=1;},
+    f=>{f.child.steps[0].structuredOutput={status:'secret'};},
+    f=>{f.status.workflow.value.reused=true;},f=>{f.status.workflow.value.runId=randomUUID();}]) {
+    const f = historicalEvidence();
+    const id = f.child.runId;
+    alter?.(f);
+    const journal = {attempt:1,phase:'blocked',reason:'interrupted',tests:{total:1,passed:1,failed:0},
+      verdict:'approve',finalTests:null,children:[randomUUID(),id]};
+    assert.equal(recordedTermination(f.cwd,'/tmp',journal,f),!alter);
+  }
+});
+
+test('M18 claim closure binds the last role and verdict to the journal independently of native identity',async ()=>{
+  const {recordedTermination} = await import('../extensions/claim-inspection.mjs');
+  const f = historicalEvidence(), id = f.child.runId, worker = randomUUID();
+  const record = {attempt:1,phase:'blocked',reason:'interrupted',tests:{total:1,passed:1,failed:0},
+    verdict:'approve',finalTests:null,children:[worker,id]};
+  for (const change of [{children:[id,worker]},{verdict:'blocked',reason:'review_not_approved'},
+    {children:[id],verdict:null,tests:null},{children:[id],phase:'reviewer',verdict:null,reason:undefined}]) {
+    assert.equal(recordedTermination(f.cwd,'/tmp',{...record,...change},f),false);
+  }
+});
 
 test('correlateWorkflow requires an exact run, receipt and resource', () => {
   correlateWorkflow(terminalEvidence());

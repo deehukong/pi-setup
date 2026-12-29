@@ -567,7 +567,8 @@ for (const exhaust of [false,true]) test(`milestone carries test and review corr
   only(f,'one:worker-1','one:worker-2','one:reviewer-2','two:worker-1','two:reviewer-1','two:worker-2','two:reviewer-2');
   if (exhaust) {
     assert.equal(final.reason,'corrections_exhausted');
-    assert.match(f.status(),/blocked/);
+    assert.match(f.status(),/blocked; not resumable.*0 corrections remaining.*Reviewer requested changes/);
+    assert.doesNotMatch(f.status(),/private synthetic finding|ordinary failure/);
     await assert.rejects(f.resume(undefined,{confirm:()=>assert.fail('blocked milestone asked for consent')}),/not at a resumable task boundary/);
     absent(f,f.report);
   } else {
@@ -1099,7 +1100,14 @@ test('continuousMilestone enforces a shared reported-token cutoff without spendi
     assert.equal(settled.reason,reason ?? null);
     assert.equal(settled.children.length,children.length);
     assert.equal(f.active(),false);
-    assert.match(f.status(),phase==='paused' ? /paused/ : /blocked/);
+    const history = f.status();
+    assert.match(history,phase==='paused' ? /paused/ : /blocked.*original.*metering.*limits/);
+    if (failsFirst || failsFinal) {
+      const counts = failsFirst ? settled.tests : settled.finalTests;
+      assert(history.includes(`${failsFirst?'Initial':'Final'} check: ${counts.failed} of ${counts.total} failed`));
+    }
+    if (label==='Reviewer requests change') assert.match(history,/Reviewer requested changes/);
+    assert.doesNotMatch(history,/do not spend again|token limit reached|usage could not be verified/i);
     absent(f,f.report);
   });
 });

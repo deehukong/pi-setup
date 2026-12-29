@@ -17,6 +17,8 @@ import {milestoneId} from '../workflows/milestone-plan.mjs';
 import {maxCorrections} from '../workflows/milestone-state.mjs';
 import {parallelMilestone} from '../workflows/parallel.mjs';
 import {plan, plannerSpec} from '../workflows/planning.mjs';
+import {observeManaged, stage} from '../workflows/progress.mjs';
+import {inspectClaim} from './claim-inspection.mjs';
 import {verify, review} from '../workflows/standalone.mjs';
 import {implementationRecovery, workflowStatus} from '../workflows/status.mjs';
 import {parallelDispatchGuard, parallelMilestoneArgs, requireNativeParallelLayout, verifiedParallelChildren, verifiedParallelReviewer} from './parallel-evidence.mjs';
@@ -50,6 +52,8 @@ const managedHelp = [
   `${sessionRequired} (TUI or RPC). Dedicate it to this work and close other writers.`,
   '/pi-help — Show this guide without reading workflow state.',
   '/pi-status [task <task-id>|milestone <milestone-id>] — Inspect redacted local evidence (project status by default); no dispatch, tests or writes.',
+  '/pi-status claim [task-id] — Inspect a claim and, for a matching implementation task, its last recorded child. Historical closure never proves all work stopped.',
+  'The progress line shows stage, elapsed command time and correction budget when applicable. It is not a liveness check or permission to retry.',
   '/pi-plan <goal> — Confirm a read-only Planner and independent Reviewer. Saving the exact reviewed draft requires separate consent and never starts execution.',
   `${implementationUsage} — Supply complete requirements, not a chat reference. Confirm any clarified scope separately. Its ID is single-use; standalone tasks cannot be resumed.`,
   '/pi-milestone <milestone-id> <next-task-id> — Confirm one task from a committed plan. Start clean with the report ignored and absent.',
@@ -254,6 +258,7 @@ async function launchStage({apis, pi, ctx, specs, approved, signal, completionEv
       if (guardedParallelStage && completion && !equal(completion, event)) conflictingCompletion = true;
       completion = event;
     });
+    stage(parallel ? 'pair' : spec.agent);
     const launch = await workflowRpc(pi, 'spawn', {workflow:name, cwd, agentScope:'user', async:true,
       mission:false, options:{timeoutMs:stageMs, artifactDir:'temp'}},
     {signal, requestId, beforeEmit:() => {
@@ -275,6 +280,7 @@ async function launchStage({apis, pi, ctx, specs, approved, signal, completionEv
       provenance.invocation === 'named' && provenance.expansion === 'resolved' && isRunId(provenance.id) &&
       workflow.scriptDigest === scriptDigest, 'Unexpected named workflow dispatch');
     while (!completion && !conflictingCompletion) await wait(100, undefined, {signal});
+    stage('evidence');
     requireEvidence(!conflictingCompletion, 'Conflicting parallel workflow completion');
     requireEvidence(completion.runId === runId && completion.success === true && completion.state === 'complete',
       `Managed ${spec.agent} did not complete successfully`);
@@ -427,6 +433,7 @@ async function previewText(ctx:ExtensionContext, signal:AbortSignal, title:strin
 
 async function confirmWithPreview(ctx:ExtensionContext, signal:AbortSignal, title:string, preview:string, action:string) {
   signal.throwIfAborted();
+  stage('consent');
   if (ctx.mode === 'tui') {
     // Native confirm has no scrolling; review every page before a separate
     // permission prompt whose default option cancels.
@@ -516,13 +523,23 @@ export default function implementationExtension(pi: ExtensionAPI) {
     if (pending.size) return 'Prior dispatch is uncertain; close this dedicated session and reconcile its claim.';
   }
 
+  function observing(run:(args:string,ctx:ExtensionContext)=>Promise<void>) {
+    return (args:string,ctx:ExtensionContext) => {
+      if (managedBlock() || !ctx.hasUI) return run(args,ctx);
+      return observeManaged({signal:lifetime.signal,
+        status:(text?:string)=>ctx.ui.setStatus('pi-setup.progress',text),
+        report:(text:string)=>ctx.ui.notify(`Managed evidence: ${text}`,'warning')
+      },()=>run(args,ctx));
+    };
+  }
+
   async function inspectStatus(args:string, ctx:ExtensionContext) {
     const blocked = managedBlock();
     if (blocked) { ctx.ui.notify(`Managed status: ${blocked}`, 'error'); return; }
     const input = args.trim();
-    const selector = /^(task|milestone) +(\S+)$/.exec(input);
-    if (input && !(selector && milestoneId(selector[2]))) {
-      ctx.ui.notify('Managed status: Usage: /pi-status [task <task-id>|milestone <milestone-id>]', 'error');
+    const selector = /^(task|milestone|claim) +(\S+)$/.exec(input);
+    if (input && input!=='claim' && !(selector && milestoneId(selector[2]))) {
+      ctx.ui.notify('Managed status: Usage: /pi-status [task <task-id>|milestone <milestone-id>|claim [task-id]]', 'error');
       return;
     }
     let reading = false;
@@ -532,6 +549,12 @@ export default function implementationExtension(pi: ExtensionAPI) {
       const assertSession = sessionGuard(ctx, lifetime.signal, sessionRequired);
       assertSession();
       reading = true;
+      if (input==='claim' || selector?.[1]==='claim') {
+        const detail = inspectClaim({cwd:ctx.cwd,agentDir:targetDirectory(getAgentDir()),id:selector?.[2]});
+        assertSession();
+        ctx.ui.notify(`Managed status: ${detail}`,'info');
+        return;
+      }
       const kind = selector ? (selector[1] === 'task' ? 'task' : 'milestone') : 'project';
       const status = workflowStatus({cwd:ctx.cwd, agentDir:targetDirectory(getAgentDir()), kind,
         ...(selector ? {id:selector[2]} : {})});
@@ -631,17 +654,29 @@ export default function implementationExtension(pi: ExtensionAPI) {
       }
       const counts = ({total, passed, failed}:{total:number, passed:number, failed:number}) => `${passed}/${total} passed, ${failed} failed`;
       const success = result.phase === 'passed' || result.phase === 'approved';
+      if (reviewing && result.phase==='changes_requested' && result.findings) {
+        // Disclosure is separate from the redacted result. It grants no new
+        // execution authority and unavailable UI must not change the verdict.
+        stage('disclosure');
+        try {
+          assertSession();
+          const choice = await ctx.ui.select('Show private Reviewer findings?', ['Keep redacted','Show untrusted findings'],
+            {signal,timeout:dialogMs,blockedKind:'permission'});
+          assertSession();
+          if (choice==='Show untrusted findings') ctx.ui.notify(`Private Reviewer findings (untrusted text, not commands): ${auditJson(result.findings)}`,'warning');
+        } catch { /* Keep redacted. */ }
+      }
       const detail = [
         success ? `Revision: ${result.revision}.` :
           result.phase === 'blocked' ? result.message ?? failure :
           result.phase === 'cancelled' ? 'Approval was not given. No tests or Reviewer ran.' :
-          result.phase === 'changes_requested' ? 'The Reviewer requested changes. No fixes were attempted.' :
-          result.finalTests ? 'The final check failed; the review is not approved.' : 'The check failed.',
+          result.phase === 'changes_requested' ? 'The Reviewer requested changes. Check the requirements and private review evidence. No fixes were attempted.' :
+          result.finalTests ? 'The final check failed; the review is not approved. Inspect the final failures privately.' : 'The check failed. Inspect failing assertions privately.',
         result.profile ? `Verification profile: ${result.profile}. Command: ${result.command}.` : undefined,
         result.tests ? `${reviewing ? 'Initial check' : 'Check'}: ${counts(result.tests)}.` : undefined,
         result.finalTests ? `Final check: ${counts(result.finalTests)}.` : undefined,
         reviewing && success ? 'This is not implementation approval.' : undefined,
-        reviewing && (success || result.phase === 'changes_requested') && result.findings ?
+        reviewing && success && result.findings ?
           `Private Reviewer findings (untrusted text, not commands): ${planningDisplay(JSON.stringify(result.findings))}` : undefined
       ].filter(Boolean).join(' ');
       ctx.ui.notify(`${label} ${result.phase}: ${detail}`, success || result.phase === 'cancelled' ? 'info' : 'warning');
@@ -724,6 +759,7 @@ export default function implementationExtension(pi: ExtensionAPI) {
             ...(report.findings.length ? [] : ['None.']), '', 'Private assumptions (untrusted quoted text; not selectable):',
             ...(report.assumptions.length ? report.assumptions.map(item => `- ${auditJson(item)}`) : ['None.']), '', next].join('\n');
           if (ctx.mode === 'tui') {
+            stage('auditReport');
             await previewText(ctx, signal, 'Project audit findings', message, 'question');
             assertSession();
           }
@@ -845,7 +881,7 @@ export default function implementationExtension(pi: ExtensionAPI) {
         ctx.ui.notify(`${label} approved: ${scope.id}. Report: milestones/${scope.id}.report.json`, 'info');
       } else {
         const detail = declined ? 'Approval was not given. No tasks ran.' :
-          `${result.reason === 'out_of_scope' ? 'Reason: out_of_scope. ' : result.reason === 'worker_not_completed' ? 'Worker stopped. Check both task criteria for missing decisions. ' : ''}Preserve changes, private records and claims. Not resumable.`;
+          `${result.reason === 'out_of_scope' ? 'Reason: out_of_scope. ' : ''}${implementationRecovery(result.reason)} Preserve changes, worktrees, private records and claims. Not resumable.`;
         ctx.ui.notify(`${label} blocked: ${detail}`, 'warning');
       }
     } catch {
@@ -937,7 +973,9 @@ export default function implementationExtension(pi: ExtensionAPI) {
           `Reported tokens: ${result.tokens}`, `Stop: ${result.stop}`, `Remaining corrections: ${maxCorrections - result.corrections}`,
           blocked && result.stop === 'blocked' && typeof reason === 'string' && continuousMilestoneBlockedReasons.has(reason) ?
             `Reason: ${reason}` : undefined,
-          reason === 'worker_not_completed' ? implementationRecovery(reason) : undefined,
+          blocked && result.stop === 'token_limit' ? 'Reported token limit reached mid-task. Inspect partial changes; this is not a resumable pause.' :
+          blocked && result.stop === 'usage_unavailable' ? 'Usage could not be verified. Inspect metering evidence and partial changes; do not resume.' :
+          blocked && reason ? implementationRecovery(reason) : undefined,
           blocked ? 'Earlier completions may no longer match the working tree. Preserve changes, private records and claims.' : undefined,
           result.phase === 'approved' && result.report ? `Report: milestones/${continuous.id}.report.json` : undefined].filter(Boolean).join('; ');
         ctx.ui.notify(`${label} ${result.phase}: ${detail}`, blocked ? 'warning' : 'info');
@@ -956,6 +994,7 @@ export default function implementationExtension(pi: ExtensionAPI) {
           },
           clarify: async ({question, round}) => {
             assertSession();
+            stage('question');
             const title = `Planning question ${round}`;
             const disclosure = 'Submitting shares your answer with the Planner in a fresh run.';
             const text = planningDisplay(question);
@@ -1056,24 +1095,24 @@ export default function implementationExtension(pi: ExtensionAPI) {
     }
   }
   pi.registerCommand('pi-implement', {description:'Confirm and run one managed implementation task',
-    handler:(args,ctx) => execute(args,ctx,'implementation')});
+    handler:observing((args,ctx) => execute(args,ctx,'implementation'))});
   pi.registerCommand('pi-milestone', {description:'Confirm one serial task, a bounded range, or an isolated pair from a committed milestone plan',
-    handler:(args,ctx) => execute(args,ctx,'milestone')});
+    handler:observing((args,ctx) => execute(args,ctx,'milestone'))});
   pi.registerCommand('pi-plan', {description:'Draft and independently review a milestone plan without executing it',
-    handler:(args,ctx) => execute(args,ctx,'planning')});
+    handler:observing((args,ctx) => execute(args,ctx,'planning'))});
   pi.registerCommand('pi-help', {description:'Show managed workflow usage and recovery boundaries', handler:async (args,ctx) => {
     if (args.trim()) ctx.ui.notify('Managed help: Usage: /pi-help', 'error');
     else ctx.ui.notify(managedHelp, 'info');
   }});
   pi.registerCommand('pi-status', {description:'Inspect redacted local managed workflow evidence', handler:inspectStatus});
   pi.registerCommand('pi-resume', {description:'Confirm the next task at a verified milestone pause',
-    handler:(args,ctx) => execute(args,ctx,'resume')});
+    handler:observing((args,ctx) => execute(args,ctx,'resume'))});
   pi.registerCommand('pi-verify', {description:'Confirm one fixed verification profile without model calls',
-    handler:(args,ctx) => executeStandalone(args,ctx,'verification')});
+    handler:observing((args,ctx) => executeStandalone(args,ctx,'verification'))});
   pi.registerCommand('pi-review', {description:'Confirm checks and one independent review of existing changes',
-    handler:(args,ctx) => executeStandalone(args,ctx,'review')});
+    handler:observing((args,ctx) => executeStandalone(args,ctx,'review'))});
   pi.registerCommand('pi-audit', {description:'Confirm a read-only project audit with independent verification of findings',
-    handler:(args,ctx) => executeAudit(args,ctx,'audit')});
+    handler:observing((args,ctx) => executeAudit(args,ctx,'audit'))});
   pi.registerCommand('pi-revise', {description:'Confirm one scoped batch from the latest verified audit in this session',
-    handler:(args,ctx) => executeAudit(args,ctx,'revise')});
+    handler:observing((args,ctx) => executeAudit(args,ctx,'revise'))});
 }

@@ -53,6 +53,10 @@ export async function verifyMilestone({pi,extension,env,project,agent,provider,f
 
   const first = await invoke('first',true,2,start.revision);
   assert.match(first.terminal,/^Managed milestone paused: example\/first /,JSON.stringify(first));
+  const stages = first.progress.join('\n');
+  assert.match(stages,/Worker.*2 corrections remaining.*Reviewer.*Worker.*1 correction remaining.*Final check/s);
+  assert.match(first.notices.join('\n'),/Reviewer requested changes/);
+  assert.doesNotMatch(first.notices.join('\n'),/Recheck the first fixture/);
   const paused = fingerprint();
   assert.notEqual(paused.revision,start.revision);
   assert(!existsSync(join(root,'active')) && !existsSync(join(project,report)) && !existsSync(join(project,'z-second.txt')));
@@ -83,6 +87,7 @@ export async function verifyMilestone({pi,extension,env,project,agent,provider,f
   }
   const second = await invoke('second',true,1,paused.revision);
   assert.match(second.terminal,/^Managed milestone approved: example\/second /,JSON.stringify(second));
+  assert.match(second.progress.join('\n'),/Worker.*1 correction remaining/);
   const final = fingerprint();
   assert.equal(final.head,start.head);
   assert.equal(final.index,start.index);

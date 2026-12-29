@@ -9,16 +9,18 @@ export async function runManagedRpc({pi, extension, project, env, task, revision
     cwd:project, env, stdio:['pipe', 'pipe', 'pipe'], timeout:90000
   });
   const result = once(child, 'close');
-  const lines = createInterface({input:child.stdout, crlfDelay:Infinity});
+  const stream = createInterface({input:child.stdout, crlfDelay:Infinity});
   let stderr = '', prompt, terminal, response, failure, retryBlocked;
-  const notices = [];
+  const notices = [], progress = [];
   child.stderr.setEncoding('utf8').on('data', data => { stderr += data; });
   child.stdin.on('error', error => { failure ??= error; });
   const send = data => child.stdin.write(JSON.stringify(data) + '\n');
-  lines.on('line', line => {
+  stream.on('line', line => {
     try {
       const entry = JSON.parse(line);
-      if (entry.type === 'extension_ui_request' && entry.method === 'confirm') {
+      if (entry.type==='extension_ui_request' && entry.method==='setStatus' && entry.statusKey==='pi-setup.progress') {
+        progress.push(entry.statusText ?? null);
+      } else if (entry.type === 'extension_ui_request' && entry.method === 'confirm') {
         assert(!prompt, 'Duplicate confirmation');
         assert.equal(entry.title, parallel ? 'Approve parallel milestone?' : continuous ? 'Approve continuous milestone?' : milestone ? 'Approve managed milestone?' : 'Approve managed implementation?');
         if (resume) assert.match(entry.message,/resume/i);
@@ -83,5 +85,12 @@ export async function runManagedRpc({pi, extension, project, env, task, revision
   assert.ifError(failure);
   assert.equal(code, 0, diagnostic);
   assert(response?.success && prompt && terminal && (!releaseLateWorker || retryBlocked), diagnostic);
-  return {terminal, notices};
+  assert(progress.length>=2 && progress.at(-1)===null,'M18: missing progress or cleanup');
+  const lines = progress.filter(Boolean).join('\n');
+  assert.match(lines,/Preflight.*elapsed \d+s/);
+  assert.doesNotMatch(lines,/FIXTURE|worker-write|private-|[a-f0-9]{16}|\//);
+  if (!approved) assert.doesNotMatch(lines,/Worker|Reviewer|Initial check/);
+  if (/ approved:/.test(terminal)) assert.match(lines,/Worker.*Initial check.*Reviewer.*Final check/s);
+  if (/ approved:/.test(terminal) && !milestone && !parallel && !continuous) assert.match(lines,/Worker.*2 corrections remaining/);
+  return {terminal, notices, progress};
 }

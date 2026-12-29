@@ -26,7 +26,7 @@ These [opt-in commands](../README.md#standalone-checks-and-review-m11) assess th
 
 - `cancelled`: the operator declined. A later attempt requires new consent.
 - `failed`: a valid gate reported failures. A first failure prevents dispatch; a final failure defeats provisional review approval. Investigate privately; no automatic correction is offered.
-- `changes_requested`: inspect the quoted findings. No final check or fix was attempted. If you change the work, request a new assessment. This is not an implementation task.
+- `changes_requested`: as of [M18](m18-verification.md), the summary is redacted. Choose **Show untrusted findings** in a private session to inspect the quoted findings. No final check or fix was attempted. If you change the work, request a new assessment. This is not an implementation task.
 - `blocked`: inspect the reason. Missing or invalid test evidence, drift, declined Reviewer approval or unusable evidence does not count as success. Preserve any existing changes. Never infer completion from the absence of a claim.
 - Interrupted checks or uncertain child settlement retain the shared claim under `<agent-dir>/pi-setup/implementation/<sha256(canonical project path)>/active`. Do not remove or replace a claim, reuse prior approval or launch another writer. Close the dedicated session and reconcile native evidence and any test processes privately. See [M8 interruption limits](m8-verification.md#what-to-do-if-blocked). An ordinary settled result releases only the owned claim; an empty private directory may remain.
 

@@ -41,6 +41,7 @@ Approved for the Pi Setup roadmap. Approval of the design is distinct from permi
 | D30 | Authorize a single independent pair, not a parallel queue. | Both tasks must be ready at the same clean commit and have disjoint ownership. Native worktree capture stages and retains child changes. Check both terminations and retained trees before one host integration and combined verification. No serial checkpoint, replay, automatic cleanup or fallback. |
 | D31 | Print a checked launch recipe; leave execution to the operator and Pi. | Explicit project and profile, current static bootstrap evidence and a supported npm selection only. No autoload, persisted preference, shell execution, trust override or workflow request. Verify upgrade, rollback and managed compatibility separately. |
 | D32 | Clarify only between verified attempts. | Native live questions need a parent tool that managed execution intentionally blocks. Restrict child capabilities instead of granting a reply exception. Standalone questions spend attempts; answers require new human approval. Committed plans and selected findings remain fixed. |
+| D33 | Separate progress, historical child closure and project safety. | Show bounded, command-local progress; match only an explicitly named task to a claim. Inspect existing artifacts without native status calls, writes or process control. Even verified runner termination cannot prove the project is idle or authorize a retry. |
 
 ## Risks to validate before expanding scope
 

@@ -2,6 +2,7 @@
 import {writeFileSync} from 'node:fs';
 import {dirname,join} from 'node:path';
 import {CheckInterruptedError,check,digest,maxReviewBytes,sameGitIdentity} from './gates.mjs';
+import {checkFailure,reviewFailure,stage} from './progress.mjs';
 import {ChildNotDispatchedError,UncertainChildEvidenceError,childSpec,claimImplementationProject,dispatchImplementationChild,
   implementationProjectClaimed,implementationProjectRoot,readWorkflowEvidence,workflowEvidenceStamp} from './implementation.mjs';
 import {AdmissionError,admit,loadPlan,milestoneId} from './milestone-plan.mjs';
@@ -192,8 +193,10 @@ export async function parallelMilestone(options) {
       'Edit only the exact owned files in this worktree. Make a regular 0644 UTF-8 text edit or addition to each one. '+
       'Do not delete or rename files, change modes or create directories. Report completed only when done; otherwise blocked.'),
       worktree:true,baseRef:'HEAD'}));
+    stage('preparing',0);
     const lanes = verifiedPair(await atDispatch(launchPair,specs,()=>stable()),gitRoot,head,claim.token);
     stable();
+    stage('integration');
     const observe = () => lanes.map((lane,i)=>observeParallelLane(cwd,gitRoot,input,input.plan.tasks[i],lane));
     const observed = observe();
     const stop = laneStops.find(reason=>observed.some(lane=>lane.reason===reason));
@@ -217,8 +220,10 @@ export async function parallelMilestone(options) {
     current = integrated.revision;
     admit(current!==revision,'Missing integrated parallel changes');
 
+    stage('tests');
     const tests = await check(cwd,signal);
     const {changes} = stable();
+    checkFailure(tests);
     if (tests.failed) return blocked('tests_failed');
     const binding = reviewBinding(previous,current,tests);
     const spec = childSpec('reviewer','parallel-review',`Review revision ${binding}.\n`+
@@ -234,11 +239,15 @@ export async function parallelMilestone(options) {
     stable();
     admit(review.revision===binding && spec.outputSchema.properties.verdict.enum.includes(review.verdict) &&
       review.findings.length<=4000,'Invalid parallel review evidence');
+    reviewFailure(review.verdict);
     if (review.verdict!=='approve') return blocked('review_not_approved');
+    stage('final');
     const finalTests = await check(cwd,signal);
     stable();
+    checkFailure(finalTests,true);
     if (finalTests.failed) return blocked('final_tests_failed');
 
+    stage('publication');
     publishing = true;
     const outcome = {previous,phase:'approved',revision:current,tests,finalTests,reviewer:children.at(-1),binding,verdict:'approve'};
     const text = parallelReport(input,pair,outcome);

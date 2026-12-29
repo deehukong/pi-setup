@@ -3,6 +3,7 @@
 import {writeFileSync} from 'node:fs';
 import {dirname,isAbsolute,join} from 'node:path';
 import {CheckInterruptedError,digest,ignoredPaths,maxReviewBytes,revision,sameGitIdentity} from './gates.mjs';
+import {stage} from './progress.mjs';
 import {ChildNotDispatchedError,UncertainChildEvidenceError,claimImplementationProject,dispatchImplementationChild,
   implementationAttempt,implementationProjectClaimed,implementationProjectRoot,readWorkflowEvidence,requireWorkflowGitRoot,
   workflowEvidenceStamp} from './implementation.mjs';
@@ -140,7 +141,10 @@ export function inspectMilestoneBoundary(cwd,root,id) {
   const checkpoint = milestoneCheckpoint(root,input.plan,input.planDigest);
   const state = checkpoint.state;
   const phase = state?.phase ?? 'not started';
-  if (!['not started','paused','approved'].includes(phase)) return {phase:'blocked'};
+  if (!['not started','paused','approved'].includes(phase)) {
+    checkpoint.verifySnapshot();
+    return {phase:'blocked',stop:checkpoint.blockedEvent,remaining:maxCorrections-state.corrections};
+  }
   const published = phase==='approved';
   const now = milestoneWorkspace(cwd,input,{review:true,published});
   if (published) {
@@ -308,7 +312,7 @@ async function executeMilestone(options,mode) {
       const receipt = {kind:'settled',revision:current,tests:null,verdict:null,finalTests:null};
       let outcome,stop;
       try {
-        outcome = await implementationAttempt({cwd,signal,attempt,stable,brief,reviewBrief,feedback,
+        outcome = await implementationAttempt({cwd,signal,attempt,stable,brief,reviewBrief,feedback,remaining:correctionsLeft(checkpoint.state),
           save:(_phase,facts)=>Object.assign(receipt,facts),
           run:batch ? async spec=>{
             const verify = () => stable(receipt.revision);
@@ -372,6 +376,7 @@ async function executeMilestone(options,mode) {
         continue;
       }
 
+      stage('publication');
       publishing = true;
       const final = stable(checkpoint.state.revision,continuous);
       if (batch) requireCompletedScope(final,input,checkpoint.state);
