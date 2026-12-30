@@ -26,6 +26,7 @@ import {plan, plannerSpec} from '../workflows/planning.mjs';
 import {observeManaged, stage} from '../workflows/progress.mjs';
 import {inspectClaim} from './claim-inspection.mjs';
 import {verify, review} from '../workflows/standalone.mjs';
+import {recover} from '../workflows/recovery.mjs';
 import {implementationRecovery, workflowStatus} from '../workflows/status.mjs';
 import {parallelDispatchGuard, parallelMilestoneArgs, requireNativeParallelLayout, verifiedParallelChildren, verifiedParallelReviewer} from './parallel-evidence.mjs';
 import {correlateWorkflow, isRunId, readWorkflowArtifact, requireEvidence, requireStableTemp, verifiedChild, WorkflowLocationError, workflowRpc} from './workflow-rpc.mjs';
@@ -64,6 +65,7 @@ const managedHelp = [
   '/goal <objective> — Approve planning, then an autonomous bounded file scope. /goal status | inspect | history | pause | resume | stop. Private evidence; pause at settled boundaries only.',
   '/pi-status [task <task-id>|milestone <milestone-id>] — Inspect redacted local evidence (project status by default); no dispatch, tests or writes.',
   '/pi-status claim [task-id] — Inspect a claim and, for a matching implementation task, its last recorded child. Historical closure never proves all work stopped.',
+  '/pi-recover prepare <task-id> | review <task-id> — Confirm an abandonment seal for a failed first local implementation dispatch, then separately review after a host restart. No replay.',
   'The progress line shows stage, elapsed command time and correction budget when applicable. It is not a liveness check or permission to retry.',
   'Optional first argument for /pi-implement, /pi-plan, /pi-revise, /pi-verify and /pi-review: --checks node,python,swift,ios (choose one or more, no repeats). Python requires uv lock, Ruff, mypy and pytest. Swift and iOS require committed pi-checks.json. Milestones use the committed v2 checks or v1 Node only. Standalone --profile python remains unittest; never combine flags.',
   '/pi-plan <goal> — Confirm a read-only Planner and independent Reviewer. Saving the exact reviewed draft requires separate consent and never starts execution.',
@@ -73,7 +75,7 @@ const managedHelp = [
   `${parallelMilestoneUsage} — Confirm the whole two-task, dependency-free plan. One isolated native Worker per task, then integrated checks and review. Not resumable. Native capture may leave staged files in retained child worktrees.`,
   '/pi-resume <milestone-id> — Confirm the next task at a verified pause. Keep prior changes unstaged and uncommitted; use the same checkout, agent directory and remaining correction budget.',
   `/pi-verify ${standaloneProfileOption} — Confirm one fixed check (Node by default). No model calls.`,
-  `/pi-review ${standaloneProfileOption} [focus] — Confirm checks (Node by default) and one independent read-only review of existing changes. No fixes, retries or implementation approval.`,
+  `/pi-review ${standaloneProfileOption} [--large] [focus] — Confirm checks (Node by default) and one independent read-only review of existing changes. --large permits 64 KiB instead of 32 KiB once. No fixes, retries or implementation approval.`,
   '/pi-audit [focus] — Confirm a read-only audit of a clean checkout. Findings and assumptions are private; the latest report is usable only in this session.',
   '/pi-revise <audit-id> <numbers> — Select verified findings, e.g. 1,3. Separately confirm the exact scope; one single-use batch per HEAD, with no automatic resume.',
   'Help and status make no model calls. Planning, review, audit and execution can incur model charges and disclose project context; do not include secrets. Tests run project code with your privileges. Only implementation, milestone execution, goals and selected revisions authorize changes. No automatic staging of the source checkout. No automatic commits or publication.',
@@ -667,6 +669,49 @@ export default function implementationExtension(pi: ExtensionAPI) {
     }
   }});
 
+  pi.registerCommand('pi-recover',{description:'Seal a failed first local dispatch or review after a verified restart',handler:observing(executeRecovery)});
+  async function executeRecovery(args:string,ctx:ExtensionContext) {
+    const blocked=managedBlock();
+    if (blocked) return ctx.ui.notify(`Managed recovery blocked: ${blocked}`,'error');
+    const match=/^(prepare|review) +([a-z0-9][a-z0-9_-]{0,63})$/.exec(args);
+    if (!match) return ctx.ui.notify('Managed recovery blocked: Usage: /pi-recover prepare <task-id> or /pi-recover review <task-id>','error');
+    const [,mode,id]=match, preparing=mode==='prepare';
+    const {signal}=lifetime;
+    busy=true;
+    try {
+      requireEvidence(ctx.hasUI && (ctx.mode==='tui' || ctx.mode==='rpc'),sessionRequired);
+      requireManagedSession(ctx);
+      const assertSession=sessionGuard(ctx,signal,sessionRequired);
+      const agentDir=targetDirectory(getAgentDir());
+      const task=await ctx.ui.input('Re-enter the original single-line implementation requirements exactly. No secrets. Pi may retain this input.',
+        'Original requirements, or cancel',{signal,timeout:dialogMs});
+      assertSession();
+      if (!task) return ctx.ui.notify('Managed recovery cancelled.','info');
+      const launcher=preparing ? undefined : await prepareLauncher({ctx,agentDir,signal,assertSession,notifyChildFailure:false,
+        specs:[childSpec('reviewer','preflight','Review existing changes') as Spec]});
+      const result=await recover({cwd:ctx.cwd,agentDir,id,mode,task,assertSession,signal,launch:launcher?.launch,
+        confirm:async facts=>{
+          assertSession();
+          const preview=[`Directory: ${planningDisplay(ctx.cwd)}. Task: ${id}. Attempt 1, no corrections spent.`,
+            `HEAD: ${facts.head}. Revision: ${facts.revision}.`, `Original requirements (untrusted): ${auditJson(task)}`,
+            `All changed paths (untrusted): ${auditJson(facts.paths)}. Evidence: ${facts.bytes}/${facts.limit} bytes.`,
+            `Original checks (${facts.checks}): ${planningDisplay(facts.command)}.`,
+            'Confirm exclusive ownership, other writers closed, and that the original dispatch and all its processes ran only on this same trusted local machine. No remote work, containers, shared storage, restored sessions or automatic restarts. Stop on uncertainty.',
+            'The original task stays failed and spent. No Worker, retry, correction, staging, commit or publication.',
+            preparing ? 'Abandon the original dispatch permanently. Seal only the current evidence privately. The claim stays active. No tests, Reviewer, or restart. A full restart of this machine and separate consent are required.' :
+              'Confirm a full local machine restart after sealing. Spend one recovery review now. Run project tests with your privileges before review and after approval. A fresh read-only Reviewer receives the requirements and all staged, unstaged and nonignored new changes. Calls may incur charges and providers may retain context. No secrets. Only success archives the claim and records independent review, never implementation approval. Failure before archival retains the claim. If publication is uncertain, stop and inspect the private records.'
+          ].join('\n\n');
+          return confirmWithPreview(ctx,signal,preparing?'Seal failed attempt?':'Authorize one recovery review?',preview,
+            preparing?'Seal only':'Test, review and archive only on success');
+        }});
+      const message=result.phase==='blocked' ? `${result.reason}. Stop; preserve the claim, changes and private records. No automatic retry.` :
+        result.phase==='prepared' ? 'Claim retained. Restart the local host before requesting review.' :
+        result.phase==='recovered' ? `Independent review and final checks passed for ${result.revision}. Claim archived. Original attempt remains failed.` : 'No authorization given.';
+      ctx.ui.notify(`Managed recovery ${result.phase}: ${message}`,result.phase==='blocked'?'warning':'info');
+    } catch { ctx.ui.notify('Managed recovery blocked: Check trusted session and capabilities; preserve claim and evidence.','error'); }
+    finally { busy=false; }
+  }
+
   async function executeStandalone(args:string, ctx:ExtensionContext, mode:'verification'|'review') {
     const label = `Standalone ${mode}`;
     const blocked = managedBlock();
@@ -676,10 +721,12 @@ export default function implementationExtension(pi: ExtensionAPI) {
     const input = selected?.input ?? '';
     const selection = /^--profile +(node|python|go)(?: +|$)/.exec(input);
     const profile = selection?.[1] ?? 'node';
-    const focus = selection ? input.slice(selection[0].length).trim() : input;
-    const invalidFocus = focus.startsWith('--') || /(?:^|\s)--profile(?=[=\s]|$)/u.test(focus) || Buffer.byteLength(focus) > 4000;
+    const rest = selection ? input.slice(selection[0].length).trim() : input;
+    const large = reviewing && /^--large(?: |$)/.test(rest);
+    const focus = large ? rest.slice('--large'.length).trim() : rest;
+    const invalidFocus = focus.startsWith('--') || /(?:^|\s)--(?:profile|large)(?=[=\s]|$)/u.test(focus) || Buffer.byteLength(focus) > 4000;
     if (!selected || selected.checks && selection || /[\p{C}\p{Zl}\p{Zp}]/u.test(args) || (reviewing ? invalidFocus : focus !== '')) {
-      const usage = reviewing ? `/pi-review ${standaloneProfileOption} [single-line focus, max 4000 UTF-8 bytes]` : `/pi-verify ${standaloneProfileOption}`;
+      const usage = reviewing ? `/pi-review ${standaloneProfileOption} [--large] [single-line focus, max 4000 UTF-8 bytes]` : `/pi-verify ${standaloneProfileOption}`;
       ctx.ui.notify(`${label} blocked: Usage: ${usage}`, 'error');
       return;
     }
@@ -694,7 +741,7 @@ export default function implementationExtension(pi: ExtensionAPI) {
       failure = 'Cannot safely verify the workflow prerequisites or evidence.';
       const cwd = ctx.cwd;
       const agentDir = targetDirectory(getAgentDir());
-      const confirm = async (facts:{cwd:string, revision:string, focus?:string, maxReviewBytes?:number, profile?:string, command?:string}) => {
+      const confirm = async (facts:{cwd:string, revision:string, focus?:string, maxReviewBytes?:number, reviewBytes?:number, profile?:string, command?:string}) => {
         assertSession();
         const preview = [
           `Directory: ${planningDisplay(facts.cwd)}`, `Revision: ${facts.revision}`,
@@ -706,6 +753,7 @@ export default function implementationExtension(pi: ExtensionAPI) {
           ...(facts.profile ? ['These checks are not a sandbox.'] : []),
           ...(reviewing ? [
             `Focus: ${facts.focus ? JSON.stringify(facts.focus) : '(none)'}. The focus does not narrow the changes reviewed.`,
+            ...(large ? [`Large review: ${facts.reviewBytes} bytes of complete evidence for this invocation only.`] : []),
             `One fresh read-only Reviewer receives all existing staged, unstaged, and nonignored untracked changes against HEAD, up to ${facts.maxReviewBytes} bytes. Oversized evidence blocks review rather than being truncated.`,
             'Review and native parent notifications can incur model charges. Pi, pi-subagents and model providers may retain the focus and project context, including changed paths and text. Keep findings private and do not proceed if the focus, files or changes contain secrets.'
           ] : ['No model calls or child agents.']),
@@ -724,7 +772,7 @@ export default function implementationExtension(pi: ExtensionAPI) {
           assertSession, notifyChildFailure:false});
         assertSession();
         failure = 'Cannot safely complete standalone review.';
-        result = await review({...common, focus, launch});
+        result = await review({...common, focus, launch, ...(large ? {large:true} : {})});
       } else {
         failure = 'Cannot safely complete standalone verification.';
         result = await verify(common);

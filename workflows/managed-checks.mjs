@@ -23,14 +23,14 @@ const tools = {'uv-lock':['uv'],ruff:['ruff'],mypy:['mypy'],pytest:['python3','p
 const requireCheck = ok => { if (!ok) throw new Error('Unsupported managed check or evidence'); };
 const single = failed => ({total:1,passed:Number(!failed),failed:Number(failed)});
 
-function nativeInputs(cwd,steps) {
+function nativeInputs(cwd,steps,largeReview) {
   const kinds = ['swift','ios'].filter(name=>steps.includes(`${name}-build`));
   if (!kinds.length) return {};
   const file = join(cwd,nativeFile);
   const stat = lstatSync(file);
   requireCheck(stat.isFile() && stat.size<=4096 && stat.nlink===1);
   const bytes = readFileSync(file);
-  const tree = revision(cwd,{inventory:true,review:true});
+  const tree = revision(cwd,{inventory:true,review:true,largeReview});
   requireCheck(tree.files.get(nativeFile)?.tracked && !JSON.parse(tree.changes).some(row=>row.path===nativeFile) &&
     tree.files.get(nativeFile).working.endsWith(':'+digest(bytes)));
   const data = parseUniqueJson(new TextDecoder('utf8',{fatal:true}).decode(bytes));
@@ -82,11 +82,11 @@ function staticEvidence(key,{status,stdout,stderr}) {
   return single(status);
 }
 
-export function managedChecks(cwd,checks='node') {
+export function managedChecks(cwd,checks='node',{largeReview=false}={}) {
   const steps = checkSteps(checks);
   const node = steps.includes('node') ? verificationProfile(cwd) : undefined;
   if (checks==='node') return {...node,facts:{},record:{}};
-  const {data,paths,hash} = nativeInputs(cwd,steps);
+  const {data,paths,hash} = nativeInputs(cwd,steps,largeReview);
   const command = describeChecks(checks)+(data ? `; ${nativeFile}: ${JSON.stringify(Object.fromEntries(
     ['swift','ios'].filter(key=>steps.includes(`${key}-build`)).map(key=>[key,data[key]])))}` : '');
   const names = new Set(steps.flatMap(key=>tools[key] ?? []));

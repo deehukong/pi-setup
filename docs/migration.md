@@ -56,6 +56,8 @@ M9 requires no settings migration. The [planning command](../README.md#managed-p
 
 [M19 managed verification](m19-verification.md) does not migrate any settings, project files, plans or evidence. Old v1 plans and old serial and parallel records remain Node only. Do not edit a paused plan to add checks. New v2 manifests and v3 records require a compatible reader and a pause requires the same verification tool identity. Keep the original trusted installation, review the complete checkout before opening a fresh opt-in session and never regenerate state to downgrade.
 
+[M20](m20-verification.md) does not convert journals, clear claims or enable recovery automatically. Keep the exact original local machine, profile, toolchain and checkout. Do not migrate, restore or recreate a seal, intent, claim or environment. An ineligible or interrupted operation needs separate investigation, not a version change. The larger standalone review bound is per invocation only.
+
 ## Private runtime upgrade
 
 Only the reviewed Pi 1.11.0 → 1.12.0 private runtime transition with pi-subagents 0.91.0 is supported. `upgrade --check` requires the previous profile's valid verification and the same registered checkout path. A stage is a new executable tree, **not** a new agent directory. No credentials, sessions, tier ownership or package manager state are copied into it. Follow the [release and recovery guide](releases.md); migration of the runtime verification fingerprint and rollback both require a separate operator decision. Never restore stale settings over later edits.

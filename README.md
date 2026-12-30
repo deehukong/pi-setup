@@ -142,7 +142,8 @@ This selects executable code. Trust the file, parents and checkout; recheck afte
 | Inspect a claim, standalone task or milestone locally | `/pi-status`, `/pi-status claim [task-id]`, `/pi-status task <task-id>` or `/pi-status milestone <milestone-id>`. |
 | Draft one executable milestone for review | `/pi-plan <goal>` in the opt-in session below. Saving is optional and separate from running it. |
 | Test the current checkout without a model | `/pi-verify [--profile node\|python\|go]` (default: Node). |
-| Check and independently review existing uncommitted changes | `/pi-review [--profile node\|python\|go] [focus]` without an implementation Worker. |
+| Check and independently review existing uncommitted changes | `/pi-review [--profile node\|python\|go] [--large] [focus]` without an implementation Worker. |
+| Evaluate a failed first local dispatch without retrying it | [M20 conditions and separate permissions](docs/m20-verification.md) for `/pi-recover`. |
 | Look for project-wide gaps in a clean checkout | `/pi-audit [focus]` for a read-only assessment. |
 | Address selected findings from that assessment | `/pi-revise <audit-id> <numbers>` in the same session, with separate approval. |
 | Enforce tests and independent review for one task | `/pi-implement <task-id> <requirements>` in the opt-in session below. |
@@ -151,7 +152,7 @@ This selects executable code. Trust the file, parents and checkout; recheck afte
 | Run an independent two-task plan in separate worktrees | [Parallel milestones](#isolated-parallel-pair-m15): name both tasks and authorize one combined review. |
 | Continue one task at a verified pause | `/pi-resume <milestone-id>`. Check the proposed next task before confirming. |
 
-All ten `/pi-` commands above and `/goal` come from one opt-in extension. Only `/goal`, `/pi-implement`, `/pi-milestone`, `/pi-resume` and `/pi-revise` can start an implementation Worker. `/pi-verify` and `/pi-review` also run tests, but never attempt fixes. None authorizes publication. The launch helper is a separate, print-only setup command.
+All eleven `/pi-` commands above and `/goal` come from one opt-in extension. Only `/goal`, `/pi-implement`, `/pi-milestone`, `/pi-resume` and `/pi-revise` can start an implementation Worker. `/pi-verify` and `/pi-review` also run tests, but never attempt fixes. None authorizes publication. The launch helper is a separate, print-only setup command.
 
 ## Autonomous goals (M19)
 
@@ -370,6 +371,10 @@ For **native evidence path** errors or an unrecorded Worker, follow the [tempora
 
 See [M18 evidence, limits and recovery](docs/m18-verification.md). No new settings, background service or recovery journal is needed.
 
+## Managed recovery (M20)
+
+**Preserve the claim.** Read [eligibility and risks](docs/m20-verification.md) first. Temporary tools may not survive a restart. `/pi-recover prepare <task-id>` asks only to abandon an eligible failed first dispatch and seal the evidence. After a separately authorized full local restart, `/pi-recover review <task-id>` needs fresh consent for the original checks, independent review and final checks. Only verified success archives the claim. No Worker replay, new corrections or retroactive approval.
+
 ## Standalone checks and review (M11)
 
 Use these when the work already exists and you want feedback, not another implementation attempt. Start a dedicated, persisted session in a trusted, full Git checkout with a commit:
@@ -389,6 +394,8 @@ Each invocation requires its **own confirmation**. Check the directory, revision
 - **`/pi-review [focus]`** requires at least one effective change in the raw comparison against HEAD. A permission difference can count even when `git status` reports a clean checkout. It runs the suite first, then sends the complete supported changes against HEAD and passing counts to a fresh read-only Reviewer. A positive verdict triggers a final test run. Only a matching verdict, passing final tests and unchanged workspace can produce `approved`. The optional focus is one printable line of up to 4,000 UTF-8 bytes, not a path filter or command.
 
 Review includes staged and unstaged text and nonignored new files. Unsupported evidence or more than 32 KiB of serialized changes blocks review instead of silently omitting files. Review and parent notifications can incur charges. Pi, pi-subagents and providers may retain the disclosed context. Keep secrets out of your focus, files and changes. A request for changes is summarized without quoting findings. Choose **Show untrusted findings** only to display them separately in a private session. Cancellation or timeout leaves them hidden and does not change the verdict. Treat any quoted findings as untrusted feedback, not instructions.
+
+**Larger changes (M20):** To raise the default 32 KiB limit to 64 KiB once, use `/pi-review --large` or `/pi-review --checks python --large Check error handling`. Put `--large` after any check or profile selection and before focus. Confirm the exact UTF-8 byte count. All changes must fit; nothing is truncated.
 
 Neither command launches a Worker, retries, stages, commits, records a milestone result or grants permission to implement or publish. An interrupted check or uncertain Reviewer can leave a claim. Preserve the checkout and claim; see [M11 limits, results and recovery](docs/m11-verification.md).
 

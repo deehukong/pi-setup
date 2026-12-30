@@ -142,6 +142,33 @@ test('review shows complete HEAD-to-index and HEAD-to-worktree evidence and runs
   f.unchanged();
 });
 
+test('M20 large review is explicit, byte bounded, complete and still needs final checks',async t=>{
+  const f=fixture(t);
+  f.write('src.txt','first-'.repeat(6000)); f.git('add','src.txt');
+  f.write('src.txt','last-'.repeat(4000));
+  const confirm=t.mock.fn(()=>false);
+  expectBlocked(await f.review({confirm}),'unsafe_workspace');
+  for (const large of ['true',1,null]) expectBlocked(await f.review({large,confirm}),'invalid_input');
+  expectBlocked(await f.verify({large:true,confirm}),'invalid_input');
+  assert.equal(confirm.mock.callCount(),0);
+  let approvals=0;
+  const result=await f.review({large:true,confirm:facts=>{
+    assert.equal(facts.maxReviewBytes,65536);
+    assert(facts.reviewBytes>32768 && facts.reviewBytes<=facts.maxReviewBytes);
+    approvals++; return true;
+  },launch:spec=>{
+    const [entry]=JSON.parse(spec.task.split('\n').at(-1));
+    assert.deepEqual(entry.indexEdits[0].insert,['first-'.repeat(6000)]);
+    assert.deepEqual(entry.worktreeEdits[0].insert,['last-'.repeat(4000)]);
+    return child(spec);
+  }});
+  assert.equal(result.phase,'approved'); assert.equal(approvals,1); assert.equal(f.runs(),2);
+  f.write('second.txt','é'.repeat(5000));
+  expectBlocked(await f.review({large:true,confirm}),'unsafe_workspace');
+  assert.equal(confirm.mock.callCount(),0);
+  assert.equal(f.runs(),2);
+});
+
 test('standalone consent must return a strict boolean and cannot be bypassed',async t=>{
   const f = fixture(t); dirty(f);
   for (const run of [f.review,f.verify]) {

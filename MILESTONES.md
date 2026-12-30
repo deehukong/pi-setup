@@ -161,6 +161,12 @@ The [M16 hosted run](https://github.com/deehukong/pi-setup/actions/runs/52412783
 - [x] Verify selection-bound receipts, review, shared corrections, progress and task-boundary recovery without migrating legacy approvals.
 - [x] Exercise real tools and disposable simulator integration through the opt-in adapter. See [M19 verification and limits](docs/m19-verification.md).
 
+## M20 — Managed recovery and scalable review
+
+- [x] Separate a failed local implementation attempt from a one-shot independent recovery review across a verified host restart. Preserve the original claim until success, journal and correction budget.
+- [x] Support explicit complete review up to 64 KiB without changing ordinary bounds or gates.
+- [x] Exercise the [disposable recovery and large review fixture](docs/m20-verification.md) with simulated reboot, not an operator's project.
+
 No further milestones, automatic updates, release tags or deployment steps are implied.
 
 ## Evidence for each milestone

@@ -56,7 +56,7 @@ export async function request({pi,extension,project,env},message,{consent,phase,
         assert(!prompt && consent!==undefined,'Unexpected confirmation');
         assert.equal(entry.title,`Approve standalone ${label}?`);
         prompt = entry.message;
-        for (const part of [project,revision,command,...(review?['32768','Reviewer']:[])]) {
+        for (const part of [project,revision,command,...(review?[message.includes('--large')?'65536':'32768','Reviewer']:[])]) {
           assert(prompt.includes(part),`Missing confirmation detail: ${part}`);
         }
         if (!command.startsWith('node ')) assert.doesNotMatch(prompt,/node --test/);

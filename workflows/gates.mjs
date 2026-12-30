@@ -6,9 +6,10 @@ import {constants as osConstants} from 'node:os';
 import {join} from 'node:path';
 import {StringDecoder} from 'node:string_decoder';
 import {resolveVerificationProfile} from './profiles.mjs';
+import {reviewLimits} from '../config/workflow-policy.mjs';
 
 const maxBuffer = 8 * 1024 * 1024;
-export const maxReviewBytes = 32 * 1024;
+export const maxReviewBytes = reviewLimits.standard;
 const decode = new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
 const gitOptions = cwd => ({cwd,env:{...process.env,GIT_NO_LAZY_FETCH:'1'},timeout:15000,killSignal:'SIGKILL',
   maxBuffer,stdio:['ignore','pipe','pipe']});
@@ -112,7 +113,7 @@ export function sameGitIdentity(a,b) {
 
 // Use one raw-byte walk for the fingerprint and optional review text. HEAD,
 // index, and effective working files are distinct, even behind Git flags or filters.
-export function revision(cwd,{review=false,inventory=false}={}) {
+export function revision(cwd,{review=false,inventory=false,largeReview=false}={}) {
   if (Object.keys(process.env).some(k=>/^GIT_(DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY)$/.test(k)) ||
       realpathSync.native(cwd)!==cwd || git(cwd,'rev-parse','--show-toplevel')!==cwd+'\n') {
     throw new Error('Use the canonical Git project root without redirection');
@@ -153,7 +154,7 @@ export function revision(cwd,{review=false,inventory=false}={}) {
     }
     const line = JSON.stringify(row);
     reviewBytes += Buffer.byteLength(line)+(rows.length?1:0);
-    if (reviewBytes>maxReviewBytes) throw new Error('Review evidence is too large');
+    if (reviewBytes>(largeReview===true ? reviewLimits.large : maxReviewBytes)) throw new Error('Review evidence is too large');
     rows.push(line);
   }
   return {head,index:digest(index),revision:hash.digest('hex'),headRef,indexFlags,

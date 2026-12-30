@@ -176,6 +176,12 @@ The operator first approves inspection, then an immutable objective, measurable 
 
 A v2 plan commits to a selection rather than arbitrary commands. The original attempt, serial chain, parallel integration and private journal still control execution. New records include the contract and ordered results; an old receipt can never authorize a different suite. M13’s standalone flag remains separate. The separate `/goal` v1 authorization and receipts remain Node-only. No autoload, new agent, scheduler or test-time tool installation.
 
+### M20 recovery boundary
+
+`workflows/recovery.mjs` owns a separate abandonment seal and single-use review intent, not a resumable implementation. `workflows/recovery-host.mjs` reads local machine and kernel identity independently of the project. With explicit local-only attestation, a new kernel boot after sealing terminates pre-seal processes without attributing historical work. The shared project claim remains exclusive until a separate result and no-overwrite archive verify. The original task journal never changes.
+
+`config/workflow-policy.mjs` bounds serialized review evidence. Recovery and explicitly enlarged standalone review use the same complete change array, fixed checks and fresh native Reviewer as ordinary review. Only recovery can archive the previously held claim. See [M20 verification and trust assumptions](docs/m20-verification.md).
+
 ## Knowledge lifecycle
 
 The [on-demand Markdown index](knowledge/README.md) links existing guidance and native skills. Capture reusable lessons as private proposals. Remove identifying project details, check for duplicates, document scope, alternatives, evidence and last verification, and require explicit human approval of the sanitized text. Never harvest sessions automatically.

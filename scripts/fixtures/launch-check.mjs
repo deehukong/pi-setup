@@ -5,7 +5,7 @@ import {spawnSync} from 'node:child_process';
 import {existsSync,mkdirSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 
-const managed = ['audit','help','implement','milestone','plan','resume','review','revise','status','verify'].map(name=>`pi-${name}`);
+const managed = ['audit','help','implement','milestone','plan','recover','resume','review','revise','status','verify'].map(name=>`pi-${name}`);
 const quote = value=>`'${value.replaceAll("'", "'\\''")}'`;
 
 export function launchChecks({repo,env,dir,home}) {
@@ -75,7 +75,7 @@ export default function () { writeFileSync('trust-escaped','unexpected'); }\n`);
     rmSync(config,{recursive:true});
     inventory(false);
     recipe(0,pi);
-    console.log('PASS launch recipe: checked paths, opt-in 0 → 10 → 0 commands, local help/status and untrusted-project refusal');
+    console.log('PASS launch recipe: checked paths, opt-in 0 → 11 → 0 commands, local help/status and untrusted-project refusal');
   }
   return {recipe,verify};
 }
