@@ -149,6 +149,12 @@ The [M16 hosted run](https://github.com/deehukong/pi-setup/actions/runs/52412783
 - [x] Add read-only claim inspection. Distinguish observed termination of a specific recorded child from an unresolved dispatch or test. No automatic unlocking or replay.
 - [x] Summarize gate failures without exposing private output. Verify progress, evidence handling and recovery on disposable systems. See [M18 verification](docs/m18-verification.md).
 
+## M19 — Persistent autonomous goals
+
+- [x] Add explicitly authorized `/goal` planning and execution in the opt-in host. Maintain a private objective, revisions, controls, shared claim and bounded corrections without affecting existing commands.
+- [x] Exercise dynamic replanning, milestone transitions, evidence-based completion, pause/restart, uncertain execution and false completion in disposable projects.
+- [x] Demonstrate the [native goal scenario](docs/goal.md) with an isolated loopback provider; no paid or production run.
+
 No further milestones, automatic updates, release tags or deployment steps are implied.
 
 ## Evidence for each milestone

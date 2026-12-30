@@ -11,6 +11,10 @@ import {usesCheckout} from '../lib/packages.mjs';
 import {readLocal, targetDirectory} from '../lib/transactions.mjs';
 import {audit, auditSpec, revise} from '../workflows/audit.mjs';
 import {digest} from '../workflows/gates.mjs';
+import {executeGoal} from '../workflows/goal.mjs';
+import {editSpec,GoalError,goalPlanSpec,auditSpec as goalAuditSpec} from '../workflows/goal-contracts.mjs';
+import {formatGoal,goalControl,inspectGoal,parseGoal} from '../workflows/goal-state.mjs';
+import {AuditError} from '../workflows/audit-workspace.mjs';
 import {ChildNotDispatchedError, childSpec, implement} from '../workflows/implementation.mjs';
 import {continuousMilestone, milestone, resumeMilestone} from '../workflows/milestone.mjs';
 import {milestoneId} from '../workflows/milestone-plan.mjs';
@@ -51,6 +55,7 @@ const managedHelp = [
   'Managed help: Opt in with pi -e /absolute/path/to/pi-setup/extensions/implementation.ts.',
   `${sessionRequired} (TUI or RPC). Dedicate it to this work and close other writers.`,
   '/pi-help — Show this guide without reading workflow state.',
+  '/goal <objective> — Approve planning, then an autonomous bounded file scope. /goal status | inspect | history | pause | resume | stop. Private evidence; pause at settled boundaries only.',
   '/pi-status [task <task-id>|milestone <milestone-id>] — Inspect redacted local evidence (project status by default); no dispatch, tests or writes.',
   '/pi-status claim [task-id] — Inspect a claim and, for a matching implementation task, its last recorded child. Historical closure never proves all work stopped.',
   'The progress line shows stage, elapsed command time and correction budget when applicable. It is not a liveness check or permission to retry.',
@@ -64,14 +69,14 @@ const managedHelp = [
   `/pi-review ${standaloneProfileOption} [focus] — Confirm checks (Node by default) and one independent read-only review of existing changes. No fixes, retries or implementation approval.`,
   '/pi-audit [focus] — Confirm a read-only audit of a clean checkout. Findings and assumptions are private; the latest report is usable only in this session.',
   '/pi-revise <audit-id> <numbers> — Select verified findings, e.g. 1,3. Separately confirm the exact scope; one single-use batch per HEAD, with no automatic resume.',
-  'Help and status make no model calls. Planning, review, audit and execution can incur model charges and disclose project context; do not include secrets. Tests run project code with your privileges. Only implementation, milestone execution and selected revisions authorize a Worker to edit. No automatic staging of the source checkout. No automatic commits or publication.',
+  'Help and status make no model calls. Planning, review, audit and execution can incur model charges and disclose project context; do not include secrets. Tests run project code with your privileges. Only implementation, milestone execution, goals and selected revisions authorize changes. No automatic staging of the source checkout. No automatic commits or publication.',
   'Managed children cannot ask the parent model for decisions. Only /pi-implement accepts Worker questions, via a timed human prompt before edits. Supply all decisions in committed plans and selected revisions.',
   'If blocked, preserve changes, private records and claims. Inspect native receipts privately; never clear a claim or replay uncertain work.'
 ].join('\n');
 const plannerTools = ['read', 'grep', 'find', 'ls'];
 // Parent tools are locked for the entire transition. No managed child may
 // enter a live supervisor dialogue that only a parent tool could complete.
-const roleTools = {worker:[...plannerTools, 'bash', 'edit', 'write'], reviewer:[...plannerTools, 'watchdog_diff'], planner:plannerTools};
+const roleTools = {worker:[...plannerTools, 'bash', 'edit', 'write'], reviewer:[...plannerTools, 'watchdog_diff'], planner:plannerTools, 'evidence-auditor':['read']};
 type Role = keyof typeof roleTools;
 type Spec = {key:string, agent:Role, task:string, outputSchema:object};
 type IsolatedSpec = Spec & {agent:'worker', agentScope:'user', context:'fresh', output:false, worktree:true, baseRef:'HEAD'};
@@ -122,9 +127,13 @@ function launchParams(spec: Spec, cwd: string) {
     share:false, skill:false};
 }
 
-function restrict(apis: APIs, sessionId: string, role: Role) {
+function allowedTools(spec:Spec) {
+  // Goal Workers submit exact patches; only the host may apply them.
+  return spec.agent==='worker' && (spec.outputSchema as any).properties?.edits ? plannerTools : roleTools[spec.agent];
+}
+function restrict(apis: APIs, sessionId: string, spec: Spec) {
   return apis.registerSubagentCapabilityCeiling({sessionId, source:'pi-setup.implementation',
-    ceiling:{allowedAgents:[role], allowedTools:roleTools[role], denyExtensions:true}});
+    ceiling:{allowedAgents:[spec.agent], allowedTools:allowedTools(spec), denyExtensions:true}});
 }
 
 // Preflight's public projection does not expose machine placement. Check the
@@ -182,7 +191,7 @@ async function preflight(apis: APIs, pi: ExtensionAPI, ctx: ExtensionContext, sp
     requireEvidence(result.contract.systemPromptMode === 'replace' && result.contract.inheritProjectContext &&
       !result.contract.inheritGlobalContext && !result.contract.inheritSkills, 'Unsafe managed Planner context');
   }
-  const role = roleTools[spec.agent];
+  const role = allowedTools(spec);
   const matches = (actual: string[], expected: string[]) =>
     actual.length === expected.length && new Set(actual).size === actual.length && actual.every(name => expected.includes(name));
   requireEvidence(context === 'fresh' && tools.explicitAllowlist && !tools.fanoutAuthorized && tools.disableAmbientExtensions &&
@@ -219,7 +228,7 @@ async function launchStage({apis, pi, ctx, specs, approved, signal, completionEv
     const sessionFile = ctx.sessionManager.getSessionFile();
     const sessionId = ctx.sessionManager.getSessionId();
     const cwd = ctx.cwd;
-    cap = restrict(apis, sessionId, spec.agent);
+    cap = restrict(apis, sessionId, spec);
     const current = [];
     for (const child of specs) {
       assertSession?.();
@@ -578,7 +587,7 @@ export default function implementationExtension(pi: ExtensionAPI) {
     const approved = new Map<Role, RoleApproval>();
     for (const spec of specs) {
       assertSession?.();
-      const cap = restrict(apis, ctx.sessionManager.getSessionId(), spec.agent);
+      const cap = restrict(apis, ctx.sessionManager.getSessionId(), spec);
       try { approved.set(spec.agent, await preflight(apis, pi, ctx, spec)); }
       finally { cap.dispose(); }
     }
@@ -590,6 +599,64 @@ export default function implementationExtension(pi: ExtensionAPI) {
     }
     return {launch:(spec:Spec, verifyDispatch?:() => void) => stage([spec], verifyDispatch), stage};
   }
+
+  async function runGoal(args:string,ctx:ExtensionContext) {
+    busy=true;
+    const {signal}=lifetime;
+    try {
+      requireManagedSession(ctx);
+      const assertSession=sessionGuard(ctx,signal,sessionRequired);
+      const input=parseGoal(args);
+      const cwd=ctx.cwd, agentDir=targetDirectory(getAgentDir());
+      const {launch}=await prepareLauncher({ctx,agentDir,signal,assertSession,specs:[
+        goalPlanSpec({iterations:1,completed:[],failures:[]}), editSpec(childSpec('worker','preflight','Goal patch')),
+        childSpec('reviewer','preflight','Review goal changes'),
+        goalAuditSpec({iterations:1,completed:[]},{changes:'[]'}).child
+      ] as Spec[]});
+      const confirm=async (kind:string,s:any)=>{
+        assertSession();
+        const planning=kind==='planning', resume=kind==='resume';
+        const preview=[`Directory: ${planningDisplay(cwd)} · revision ${s.revision}`,`Original objective: ${planningDisplay(JSON.stringify(s.objective))}`,
+          `Limits (including planning): ${JSON.stringify(s.limits)}. Used: ${s.iterations} iterations, ${s.tokens} reported child tokens, ${s.corrections} corrections. Time and tokens stop new work, not a billing cap.`,
+          planning ? 'One read-only Planner. No tests or changes until you separately approve its scope.' :
+            `Mandatory criteria, exact writable files and ordered tasks (untrusted data):\n${JSON.stringify({criteria:s.criteria,scope:s.scope,pending:s.pending},null,2)}`,
+          ...planning ? [] : ['Allow automatic replanning within these criteria and files, implementation via validated text patches, independent review, audit and bounded corrections across milestones. No shell for Workers, deletion, credentials, staging, deployment or publication.',
+            'node --test --test-reporter=tap runs working-tree code with your privileges before and after approval. NOT sandboxed. Use a trusted, isolated project. Stop other writers. Leave Pi running; /goal pause or stop requests a safe boundary.'],
+          'Model calls and native wake turns may cost money. Pi and providers may retain project contents, changes and private evidence. Do not include secrets.'
+        ].join('\n\n');
+        return confirmWithPreview(ctx,signal,planning?'Approve goal planning?':resume?'Resume autonomous goal?':'Authorize autonomous goal?',preview,planning?'Plan only':'Authorize autonomous execution');
+      };
+      const result=await executeGoal({...input,cwd,agentDir,signal,assertSession,confirm,launch});
+      assertSession();
+      const message='id' in result ? formatGoal(result) : 'Approval declined.';
+      ctx.ui.notify(`Goal ${result.phase}: ${planningDisplay(message)}`,result.phase==='completed'?'info':'warning');
+    } catch (error) {
+      const reason=error instanceof GoalError || error instanceof AuditError ? error.message : 'Check trusted session, pinned user roles, Git baseline, claims and private evidence';
+      if (!signal.aborted) ctx.ui.notify(`Goal blocked: ${reason}. Preserve claims; never replay uncertain work.`,'error');
+    } finally { busy=false; }
+  }
+  const startGoal=observing(runGoal);
+  pi.registerCommand('goal',{description:'Plan and execute an authorized local goal, or status | inspect | history | pause | resume | stop',handler:async (args,ctx)=>{
+    try {
+      requireEvidence(ctx.hasUI && ['rpc','tui'].includes(ctx.mode) && ctx.isProjectTrusted() && ctx.sessionManager.getSessionFile(),sessionRequired);
+      const {action}=parseGoal(args);
+      if (action==='start' || action==='resume') {
+        const blocked=managedBlock();
+        if (blocked) { ctx.ui.notify(`Goal blocked: ${blocked}`,'error'); return; }
+        // Returning frees Pi's TUI input loop for controls while retaining
+        // managed ownership until the last native child settles.
+        void startGoal(args,ctx).catch(()=>ctx.ui.notify('Goal blocked: inspect the project claim.','error'));
+        return;
+      }
+      const assertSession=sessionGuard(ctx,lifetime.signal,sessionRequired);
+      assertSession();
+      const options={cwd:ctx.cwd,agentDir:targetDirectory(getAgentDir()),assertSession};
+      const message=['pause','stop'].includes(action) ? goalControl(options,action) : inspectGoal(options,action);
+      ctx.ui.notify(`Goal ${action}: ${planningDisplay(message)}`,'info');
+    } catch {
+      ctx.ui.notify('Goal blocked: check the trusted project, private state and command. /goal [--iterations=N --tokens=N --] <objective> | status | inspect | history | pause | resume | stop','error');
+    }
+  }});
 
   async function executeStandalone(args:string, ctx:ExtensionContext, mode:'verification'|'review') {
     const label = `Standalone ${mode}`;

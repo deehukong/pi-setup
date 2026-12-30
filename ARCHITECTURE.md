@@ -164,6 +164,12 @@ Only M4 may collect new requirement details. A typed question consumes a Worker 
 
 `/pi-status claim [task-id]` is a separate read-only inspection, not a relaxed ordinary status check. `extensions/claim-inspection.mjs` matches the active token to the exact M4/M12 journal and checks existing local native projections for the last recorded child. It reuses the runner validator without replacing the stronger live comparison against the targeted workflow proof. A positive result is deliberately limited to a historical runner closure. It cannot establish the absence of later children or surviving tests. See [M18 limits](docs/m18-verification.md).
 
+### M19 goal execution boundary
+
+`/goal` is an explicit command of the same opt-in host. The existing Supervisor delegates through the pinned launcher and keeps the parent-tool guard while returning control of the TUI input loop. `workflows/goal.mjs` makes admission, sequencing, correction and termination decisions; `goal-contracts.mjs` validates model proposals, edits and citations; `goal-state.mjs` owns private checkpoints, controls and reports. No chat summary, autonomous parent prompt, scheduler, new role or native child resumption is required.
+
+The operator first approves inspection, then an immutable objective, measurable criteria, file allowlist, first plan and limits. Only this mode can replace pending work within that envelope without a committed manifest. The Planner proposes order and dependencies. Goal Workers have no shell or write tools: the host applies exact, nonempty text patches to selected files. The shared M4 attempt owns tests, cumulative review and final checks. The M12 workspace guard and M14 send-boundary checks protect every invocation. A task receipt is not a milestone or a goal verdict. Only a fresh Evidence Auditor can supply criterion-by-criterion evidence for completion at the last integrated revision. More work consumes the same budget. See [goal policy, execution limits and recovery](docs/goal.md).
+
 ## Knowledge lifecycle
 
 The [on-demand Markdown index](knowledge/README.md) links existing guidance and native skills. Capture reusable lessons as private proposals. Remove identifying project details, check for duplicates, document scope, alternatives, evidence and last verification, and require explicit human approval of the sanitized text. Never harvest sessions automatically.

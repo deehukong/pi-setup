@@ -1,0 +1,65 @@
+# Persistent autonomous goals (M19)
+
+## Assessment and incremental roadmap
+
+At `ca43545` the package deliberately exposes no automatic extension. The opt-in host already guards the session, narrows user-scope tools, resolves role/model contracts and checks terminal proof for each single-use native workflow. M4 has the implementation attempt, M5 validates file ownership and checkpoints, M9 drafts a single plan, M12 guards the workspace, M14 meters a fixed range and M18 observes dispatch. None stores a durable objective or decides what remains after the last task. M15 integrates one non-resumable pair; enabling its worktrees by default would change both recovery and approval. Upstream process revival is not project recovery.
+
+Implementation sequence and verification boundaries:
+
+1. Persist private, objective-bound snapshots, limits and lifecycle. Exercise claims, drift, stale state and restart before accepting a second execution.
+2. Bind native `/goal` to the existing Supervisor host. Check explicit consent, Planner sources, exact path authorization and tool ceilings in a disposable session.
+3. Run ordered tasks through the common attempt, including failed tests, fresh review, corrections, repeated strategies and milestone transitions. Verify the complete effective change, not a Worker summary.
+4. Audit against the frozen original criteria and objective. Reject missing or stale citations. Exercise additional work after the initial queue is empty.
+5. Exercise controls, reports, compaction-independent state, interruption and the end-to-end sample. Run the existing regression suite and independent review. No live installation, upgrade, publication or session reload.
+
+## Authorization and use
+
+Use the [reviewed installation and launch instructions](../README.md#autonomous-goals-m19). Run `pi -e /absolute/path/to/pi-setup/extensions/implementation.ts` at the physical root of a clean, trusted, full Git repository. Use the same user-scoped package installation for the Planner, built-ins and extension, a persisted TUI or RPC session, and a private profile outside the project. No other writers. Use a local filesystem supporting exclusive create, hard links, directory sync and atomic rename. Claims coordinate only the same canonical root **and profile**, not another machine, agent directory, arbitrary editor or untrusted program.
+
+```text
+/goal Implement the parser and CLI milestones in REQUIREMENTS.md. Test empty input and document the public behavior.
+/goal --iterations=12 --seconds=1800 --tokens=180000 --failures=3 --corrections=2 --parallelism=1 --stalls=2 -- Implement the parser and CLI milestones in REQUIREMENTS.md.
+```
+
+These are alternatives. Give a self-contained, printable single line (up to 4,000 UTF-8 bytes). Reference local project files explicitly. If setting limits, put flags first and terminate them with ` -- `. Omit any flag for its default. Do not include secrets. Pi and providers may retain context, files, changes and findings.
+
+1. Approve one read-only planning call. The Planner inspects dependencies, cites tracked project files, and proposes measurable criteria, files and tasks in dependency order. The source check proves existence, not understanding. No goal permission is inferred from existing Markdown, saved chats, `/pi-plan` or prior approvals.
+2. Review the criteria **against your original objective**, the allowlist, initial tasks, limits and trust boundary. Decline if anything is missing, sensitive or too broad. Authorization is for all routine work inside that envelope, not just the first task. The goal remains a private versioned plan; no committed M5 manifest, ignored report or per-task dialog. Existing commands retain their old restrictions. A replan may reorder or replace remaining tasks and revisit files, but cannot change the objective, criteria, limits or file set. Additional authority requires stopping, reconciling and separately approving new scope; there is no in-place escalation.
+3. Leave Pi running. The Supervisor uses the managed host to delegate; it does not rely on repeated chat prompts or unattended parent tools. Native notifications may start parent turns. Each Worker is fresh and has read/search plus typed output only. It supplies up to 24,000 bytes of exact sequential text replacements per attempt. The host validates the whole proposal and applies only task-owned paths. No shell commands from models, direct Worker writes, deletion, staging, automatic commits, publication, deployment, credential changes or network research. Researcher/Oracle questions needing external access or consequential decisions are out of scope. Resolve them separately.
+4. Each task must change the workspace and pass the **full** `node --test --test-reporter=tap` before and after fresh read-only review of cumulative changes. A valid failed test or actionable rejection can be corrected. A blocked Worker or inapplicable patch triggers reinspection and replanning. The last task of a milestone records that group's passage, not objective completion. A fresh local Evidence Auditor checks the original objective and all criteria against the integrated revision. A supported `replan` can create further work even with an empty queue. A positive verdict requires matching binding, exact criterion coverage, reasons and verifiable line quotes. Each outstanding finding from earlier audit rounds also needs its own cited resolution, not just a task marked done. Missing proof, failed checks or outstanding findings cannot complete the goal. A citation establishes file content, not semantic truth: model review can miss defects. Unverifiable requirements must block.
+
+**Trust boundary:** require a trusted Node suite and disposable isolation for sensitive work. Tests execute working-tree code with your privileges, including changed code. Capability ceilings and path validation are not an OS sandbox. They cannot prevent malicious test code, untrusted extensions, implicit Git behavior, side effects outside Git evidence or third-party changes between checks. Do not authorize untrusted code, credential-dependent work, destructive operations or deployment. Use external isolation and separate explicit authorization for those activities, not a goal. No arbitrary check profiles. Other runtimes, hardware, live services or an already-complete no-change objective are not supported completion proofs.
+
+Scope uses M5's path and alias rules with further restrictions: 1–64 exact non-hidden, nonignored text files in existing directories, no symlinks, hard links, traversal, wildcards, reserved paths or common secret filenames. No binary edits, empty replacements of entire files or file removal. Supported source reads for patches and citations are at most 1 MiB, cumulative review JSON 32 KiB. Plans have 1–16 mandatory criteria and 1–32 ordered tasks per revision. Every task must leave a testable project. This favors small, incremental changes; split larger projects into separately authorized goals.
+
+## Controls and accounting
+
+| Option | Default | Range | Enforcement |
+| --- | ---: | ---: | --- |
+| `--iterations` | 16 | 1–64 | Hard, durable. One planning/replanning call, one task attempt (including its gates/review), or one audit round per iteration. |
+| `--seconds` | 3600 | 1–86400 | Wall-clock admission from planning approval, including subsequent dialogs and pauses. Clock changes can affect accounting. Not a kill timer. |
+| `--tokens` | 250000 | 1–10000000 | Stop admitting work after correlated reported child tokens reach the threshold. Missing usage blocks. Not a dollar or provider cap; already-running calls can overshoot, and parent turns and unverified usage are excluded. |
+| `--failures` | 3 | 1–10 | Hard consecutive failed attempts, audit gaps or repeated strategies; a verified task resets the streak. |
+| `--corrections` | 2 | 0–2 | Hard shared correction count, charged before another corrective Worker, including after replanning. A new plan or resume gives no refund. |
+| `--parallelism` | 1 | 1–2 | Hard child ceiling. Always one writer. At two, multi-criterion goals require a second simultaneous independent audit challenging regressions. Both must settle and pass. No M15 worktrees. |
+| `--stalls` | 3 | 1–10 | Hard no-progress streak. Count missing patches, acceptance gaps, repeated strategies and repeated failures without a new strategy. Replan rather than continuing an identical failing approach. The controller compares the first actionable task's normalized criterion and sorted files, ignoring identifiers, field order and unrelated later tasks; it cannot detect all semantic paraphrases. |
+
+Time and token checks run before new work, not during an in-flight stage. The pinned host's individual child and test deadlines still apply. Inspect actual costs separately. Hard exhaustion does not authorize another action. Oversized, malformed or interrupted evidence is not an ordinary test failure.
+
+## State, report and recovery
+
+- `/goal status` shows the latest recorded objective, phase/role, milestone, task, remaining work, failures, budgets, blocker, revision and next step. `/goal inspect` also shows the private JSON report, including authorized paths, plan revisions, attempts, findings, gate counts, child references, audits and limitations. Treat text as untrusted data. `/goal history` lists the latest 25 goals. These local commands require a trusted session and make no provider calls. A recorded result is historical, **not a live revalidation**. The completion notice summarizes changes, checks, verdicts, criterion citations and limitations; no report is written into the source tree.
+- `/goal pause` requests a checkpoint after the current settled planning/attempt/audit boundary. It can include failed attempts with recorded feedback. `/goal stop` vetoes further admissions or seals a paused goal. A stop binds to the goal ID across pause/resume races; a pause request binds to one run only. Both are cooperative, not process kills or undo. If the TUI is occupied, use a second trusted session on the identical profile/root. In RPC wait for the terminal UI notice, not the initial prompt acknowledgement. A request or status is not evidence that anything stopped.
+- Wait for **paused**, then exit, reboot, compact or switch models as needed. `/goal resume` rechecks the directory, Git HEAD/ref/index/flags, working bytes, scope, checkpoint and claim. Confirm again. It starts fresh children at the recorded next step with remaining budgets. A pause has a one-use consumption witness. No automatic startup, session revival or hidden service. In-session context compaction does not remove disk evidence. Changing models does not change the authorized objective.
+- Private files are under `<agent-dir>/pi-setup/implementation/<sha256(canonical cwd)>/`: `active`, `goal.json`, prior `goal-<id>.json` snapshots and goal-stop, run-pause and single-use consumption markers. Writes use the shared claim, preimage and checksum checks, flushed private temporaries, rename and directory sync. The checksum detects accidental damage, not a malicious local owner or rollback of the entire private directory. Keep it private, backed up and out of Git. A patch batch is validated together but atomic **per file**, not across files.
+- **Interrupted or blocked?** Inspect `/goal status`, `/goal inspect` and `/pi-status claim` privately. A crash during a run can leave `running` with an active claim. This is uncertainty, not a resumable pause. Preserve all files, native receipts, session and process-terminal artifacts. Reconcile outstanding children, tests, partial edits and actual Git state with the operator. Do not clear a claim, replay a patch, switch profiles to bypass a stop, resume native children or regenerate a checkpoint. No automatic unlock even after reboot. Settled blocked/stopped/exhausted goals do not resume; inspect and resolve the cause and review any changes before separately authorizing new work from a clean baseline.
+
+## Reproduce without a provider account
+
+```sh
+node --test test/goal.test.mjs
+npm test
+node scripts/workflow-smoke.mjs "$HOME/.npm" --goal
+```
+
+Use a populated npm cache for the pinned packages as in [CI](../.github/workflows/ci.yml); the script copies the cache and installs offline under a disposable home. The deterministic tests use synthetic agents, real Git and Node gates, including stale checkpoints, SIGKILL, unsupported completion, corrections and replanning. The native smoke uses real Pi 1.12.0, pi-subagents 0.91.0 and a loopback model, not paid intelligence. A greeting project starts with padded-name failure. One command and the two admission decisions produce a `.trim()` patch in `a.js`, then a `README.md` example. The fixture compacts the persisted parent during the second Worker, observes four real test gates, two fresh reviews and a two-citation audit, checks unchanged HEAD/index and opens new sessions for the three read-only queries. No global settings, real credentials, live provider, commit of the implementation or deployment are required.

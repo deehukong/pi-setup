@@ -52,6 +52,8 @@ M9 requires no settings migration. The [planning command](../README.md#managed-p
 
 [M18](m18-verification.md) uses existing task, milestone and native records in place. An older or expired projection can be inconclusive. Do not restore, relocate or regenerate it. The progress line exists only during a command, and the optional standalone findings display is not saved permission. No settings or workflow state conversion is needed.
 
+[M19 goals](goal.md) require no settings or journal migration. Use the same verified user package checkout and explicit extension in a new session. No M4/M5 receipt becomes a goal and no goal approval can start a legacy command. A paused goal needs the same private profile, canonical workspace and compatible extension. Reconcile before changing versions; never remove private evidence or run an older host to bypass a claim.
+
 ## Private runtime upgrade
 
 Only the reviewed Pi 1.11.0 → 1.12.0 private runtime transition with pi-subagents 0.91.0 is supported. `upgrade --check` requires the previous profile's valid verification and the same registered checkout path. A stage is a new executable tree, **not** a new agent directory. No credentials, sessions, tier ownership or package manager state are copied into it. Follow the [release and recovery guide](releases.md); migration of the runtime verification fingerprint and rollback both require a separate operator decision. Never restore stale settings over later edits.

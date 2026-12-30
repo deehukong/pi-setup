@@ -103,6 +103,7 @@ jobs:
           node scripts/workflow-smoke.mjs "$cache" --plan
           node scripts/workflow-smoke.mjs "$cache" --standalone
           node scripts/workflow-smoke.mjs "$cache" --audit
+          node scripts/workflow-smoke.mjs "$cache" --goal
           python3 -I -B -S --version
           GOTOOLCHAIN=local GOENV=off go version
           node scripts/workflow-smoke.mjs "$cache" --profiles

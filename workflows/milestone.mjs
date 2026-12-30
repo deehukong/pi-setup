@@ -42,7 +42,7 @@ function requireContinuousScope(batch,input,checkpoint) {
 
 // Reuse M4/M5 child correlation before accepting any metering or verdict. The
 // adapter must recheck at its send boundary; the closure grants no later use.
-async function dispatchContinuousChild(launch,spec,children,verify) {
+export async function dispatchContinuousChild(launch,spec,children,verify) {
   verify();
   let child, checked = false, active = true, refused;
   const verifyDispatch = () => {

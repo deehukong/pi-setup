@@ -112,6 +112,7 @@ Use distinct, non-overlapping project, agent and Pi Setup directories, an ordina
 
 | Need | Use today |
 | --- | --- |
+| Authorize a bounded, persistent multi-task goal | [Autonomous goals](#autonomous-goals-m19): `/goal <objective>` in a dedicated opt-in session. |
 | Propose a plan | Ask Pi to delegate to the read-only Planner. Review the proposal yourself; it is not an executable milestone. |
 | Follow project-specific instructions and tests | `/implement` or `/milestone` in ordinary Pi. These are prompts. |
 | Check the available managed commands | `/pi-help` in the opt-in session below. |
@@ -127,7 +128,29 @@ Use distinct, non-overlapping project, agent and Pi Setup directories, an ordina
 | Run an independent two-task plan in separate worktrees | [Parallel milestones](#isolated-parallel-pair-m15): name both tasks and authorize one combined review. |
 | Continue one task at a verified pause | `/pi-resume <milestone-id>`. Check the proposed next task before confirming. |
 
-All ten `/pi-` commands above come from one opt-in extension. Only `/pi-implement`, `/pi-milestone`, `/pi-resume` and `/pi-revise` can start an implementation Worker. `/pi-verify` and `/pi-review` also run tests, but never attempt fixes. None authorizes publication. The launch helper is a separate, print-only setup command, not an eleventh managed command.
+All ten `/pi-` commands above and `/goal` come from one opt-in extension. Only `/goal`, `/pi-implement`, `/pi-milestone`, `/pi-resume` and `/pi-revise` can start an implementation Worker. `/pi-verify` and `/pi-review` also run tests, but never attempt fixes. None authorizes publication. The launch helper is a separate, print-only setup command.
+
+## Autonomous goals (M19)
+
+After [bootstrap](#use-on-another-machine), review the registered checkout, verify the user package Planner and pinned built-ins with `npm run doctor -- --runtime`, then use the [launch recipe](#get-a-managed-launch-command-m16) or start a **fresh, dedicated** session with the same verified profile. No additional install, settings migration or autoload. From the physical root of a clean, trusted full Git checkout with a working Node test suite:
+
+```sh
+pi -e /absolute/path/to/pi-setup/extensions/implementation.ts
+```
+
+```text
+/goal Reject empty imports, test parser behavior and document the error contract.
+/goal status
+/goal inspect
+/goal history
+/goal pause
+/goal resume
+/goal stop
+```
+
+Approve the read-only planning call first. **Check the complete criteria, writable files, tasks, workspace and limits** before authorizing implementation. Decline omissions or overbroad paths. One execution decision covers in-scope replanning, tests, review and corrections across milestones. Tests run code with your privileges; use an isolated, trusted environment, close other writers and keep secrets out. No commit, deployment, publication or automatic restart. Model calls can cost money.
+
+Keep Pi open. Pause is cooperative; wait for `paused` before changing session or model. Only `/goal resume` at an unchanged verified pause with fresh consent can continue. For uncertain work preserve the claim and inspect native evidence, **never retry by deleting state**. See [limits, reports, recovery and a reproducible demo](docs/goal.md).
 
 ## Managed planning (M9)
 

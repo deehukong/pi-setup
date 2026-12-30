@@ -5,7 +5,7 @@ import {AsyncLocalStorage} from 'node:async_hooks';
 const observer = new AsyncLocalStorage();
 const stages = new Map(Object.entries({
   preflight:'Preflight', consent:'Awaiting confirmation', question:'Awaiting clarification', disclosure:'Awaiting disclosure choice',
-  auditReport:'Viewing audit findings', preparing:'Preparing dispatch', worker:'Worker', pair:'Two isolated Workers', reviewer:'Reviewer', planner:'Planner',
+  auditReport:'Viewing audit findings', preparing:'Preparing dispatch', worker:'Worker', pair:'Two isolated Workers', reviewer:'Reviewer', planner:'Planner', 'evidence-auditor':'Evidence Auditor',
   evidence:'Validating evidence', tests:'Initial check', final:'Final check', integration:'Checking integration', publication:'Publishing report'
 }));
 
