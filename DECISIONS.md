@@ -45,6 +45,7 @@ Approved for the Pi Setup roadmap. Approval of the design is distinct from permi
 | D34 | Permit replanning only inside an explicitly authorized goal envelope. | D23–D30 continue to apply to their existing commands. `/goal` accepts a reviewed human decision on exact paths, original objective, measurable criteria and limits rather than requiring a new committed M5 plan for each discovery. This sacrifices flexibility outside the envelope in exchange for bounded unattended work inside it. |
 | D35 | Keep one patch writer and use the existing Supervisor, launch contract, project claim and attempt. | No new role, scheduler or writable parallel lane. Only goal Workers lose direct write and shell tools. Optional additional parallelism is for independent read-only evidence challenges, never integration. Local tests are privileged, not a sandbox. |
 | D36 | Persist evidence, not a license to restart. | A deliberate pause after settled operations is single-use with fresh consent and unchanged Git identity. Uncertain work retains the shared claim. Tests, review and actual source citations must all agree before closing an objective; the last task is never sufficient. |
+| D37 | Bind explicit managed verification to the work. | M19 extends D28 without changing `--profile`. Keep v1 Node-only. A v2 plan pins the ordered selection, and v3 execution records pin the tool contract and require every passing step. No project command strings, implicit migration, fallback or new correction allowance. |
 
 ## Risks to validate before expanding scope
 

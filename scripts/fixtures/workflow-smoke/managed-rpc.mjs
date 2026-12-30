@@ -27,7 +27,7 @@ export async function runManagedRpc({pi, extension, project, env, task, revision
         const scope = (parallel ?? continuous)?.scope ?? (milestone ? [`Milestone: ${id}. Run only task: ${task}.`, JSON.stringify(milestone.plan),
           milestone.planDigest, `Shared corrections remaining: ${milestone.remaining} of 2`, `milestones/${id}.report.json`]
           : [`Task ID: ${id}`, task]);
-        const disclosure = parallel || continuous ? ['node --test --test-reporter=tap'] : [
+        const disclosure = milestone?.plan.checks ? [milestone.plan.checks, 'pytest', 'swiftc', 'model charges', 'after approval'] : parallel || continuous ? ['node --test --test-reporter=tap'] : [
           'node --test --test-reporter=tap (before review and after approval; up to 2 correction rounds)', 'model charges',
           'The Reviewer and its model provider receive changed text and paths', 'may retain this context'];
         if (parallel) for (const detail of [/charges/i,/reviewer/i,/retain/i,/worktree/i,/stag/i,/integrat/i,/hook/i,/single.use|one.shot/i]) {

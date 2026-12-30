@@ -45,9 +45,9 @@ function directoryId(path) {
 }
 
 export function auditOptions(options,...extra) {
-  const required = ['cwd','agentDir','assertSession','confirm','launch',...extra.filter(key=>key!=='focus')];
+  const required = ['cwd','agentDir','assertSession','confirm','launch',...extra.filter(key=>!['focus','checks'].includes(key))];
   requireAudit(options && typeof options==='object' && required.every(key=>Object.hasOwn(options,key)) &&
-    Reflect.ownKeys(options).every(key=>required.includes(key) || key==='signal' || key==='focus' && extra.includes(key)),
+    Reflect.ownKeys(options).every(key=>required.includes(key) || key==='signal' || extra.includes(key)),
     'invalid_input');
   const {cwd,agentDir,assertSession,confirm,launch,signal} = options;
   requireAudit([cwd,agentDir].every(path=>printable(path,4096) && isAbsolute(path)) &&

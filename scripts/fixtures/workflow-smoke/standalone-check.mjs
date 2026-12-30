@@ -24,7 +24,7 @@ export async function request({pi,extension,project,env},message,{consent,phase,
   const review = message.startsWith('/pi-review');
   const label = review ? 'review' : 'verification';
   const child = spawn(process.execPath,[pi,'--mode','rpc','-e',extension],{
-    cwd:project,env:{...env,FIXTURE_FAIL_AT:String(failAt ?? 0)},stdio:['pipe','pipe','pipe'],timeout:command.startsWith('go test') ? 300000 : 90000
+    cwd:project,env:{...env,FIXTURE_FAIL_AT:String(failAt ?? 0)},stdio:['pipe','pipe','pipe'],timeout:command.includes('iphonesimulator') ? 720000 : command.startsWith('go test') ? 300000 : 90000
   });
   const closed = once(child,'close');
   let response,terminal,prompt,disclosure,problem,stderr='';
@@ -89,7 +89,7 @@ export async function request({pi,extension,project,env},message,{consent,phase,
   if (phase==='passed') assert.match(stages,/Initial check/);
   if (phase==='cancelled') assert.doesNotMatch(stages,/Initial check/);
   if (failAt) assert.match(terminal,/0\/1 passed, 1 failed/);
-  if (phase==='approved' || phase==='passed') assert.match(terminal,/1\/1 passed, 0 failed/);
+  if (phase==='approved' || phase==='passed') assert.match(terminal,command.includes('iphonesimulator') ? /9\/9 passed, 0 failed/ : /1\/1 passed, 0 failed/);
   return terminal;
 }
 

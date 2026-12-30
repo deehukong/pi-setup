@@ -2,7 +2,7 @@
 // pi-subagents owns every child. No chat turn is an execution checkpoint.
 import {randomUUID} from 'node:crypto';
 import {AuditError,auditWorkspace,printable} from './audit-workspace.mjs';
-import {CheckInterruptedError,digest} from './gates.mjs';
+import {CheckInterruptedError,digest,verificationProfile} from './gates.mjs';
 import {ChildNotDispatchedError,UncertainChildEvidenceError,implementationAttempt,implementationProjectClaimed} from './implementation.mjs';
 import {dispatchContinuousChild} from './milestone.mjs';
 import {GoalError,applyEdits,auditSpec,checkScope,editSpec,goalBrief,goalPlanSpec,prepareEdits,readAudit,readPlan,requireGoal} from './goal-contracts.mjs';
@@ -33,6 +33,8 @@ export async function executeGoal(options) {
   const initial = workspace.observe(resume ? {...prior.baseline,revision:prior.revision} : undefined);
   const s = resume ? structuredClone(prior) : newGoal(options,workspace,initial,prior?.id);
   if (resume) checkScope(cwd,s.scope,initial);
+  // Goal v1 authorizes only the original Node gate and count-only receipts.
+  const gate = verificationProfile(cwd,'node');
   const ask = kind=>confirm(kind,structuredClone(s));
   if (await ask(resume?'resume':'planning')!==true) return {phase:'cancelled'};
   const claim = workspace.take();
@@ -139,7 +141,7 @@ export async function executeGoal(options) {
     const receipt = {task,iteration:s.iterations,correction:!!s.correcting,start:s.revision};
     s.attempts.push(receipt);
     const brief = goalBrief(s);
-    const result = await implementationAttempt({cwd,signal,attempt:s.iterations,remaining:s.limits.corrections-s.corrections,
+    const result = await implementationAttempt({gate,signal,attempt:s.iterations,remaining:s.limits.corrections-s.corrections,
       brief,feedback:s.feedback,stable,
       reviewBrief:brief+'\nReview all completed tasks and the current task cumulatively; do not require future tasks yet. Check previous findings. Approve only with empty findings. Otherwise explicitly request changes or block.',
       bindReview:evidence=>receipt.binding=hash([s.id,s.run,s.iterations,brief,evidence]),

@@ -84,6 +84,21 @@ function checkBlocked(result,reason) {
 
 const candidate = output=>async spec=>child(spec,spec.agent==='planner' ? output : approval(spec));
 
+test('M19 planning cannot drop or add checks between consent and draft review',async t=>{
+  const f = fixture(t), checks = 'python,swift';
+  const mixed = {...draft(),version:2,checks};
+  const output = ready(JSON.stringify(mixed));
+  checkBlocked(await f.run({checks}),'invalid_manifest');
+  checkBlocked(await f.run({launch:candidate(output)}),'invalid_manifest');
+  const result = await f.run({checks,confirm:facts=>facts.checks===checks,launch:spec=>{
+    assert.match(spec.task,/pytest.*swiftc/);
+    return candidate(output)(spec);
+  }});
+  assert.equal(result.phase,'saved');
+  assert.deepEqual(JSON.parse(f.read(manifest)),mixed);
+  f.unchanged();
+});
+
 test('planning saves exactly the complete, independently reviewed preview, then M5 admits unchanged bytes',async t=>{
   const f = fixture(t);
   const result = await f.run();

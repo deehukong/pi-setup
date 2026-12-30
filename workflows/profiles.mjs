@@ -19,7 +19,7 @@ const commands = Object.freeze({
 const outputLimit = 8*1024*1024;
 const receiptLimit = 1024;
 
-function fingerprint(path,executable=false) {
+export function fingerprint(path,executable=false) {
   const target = realpathSync.native(path);
   const link = lstatSync(path,{bigint:true});
   const file = target===path ? link : lstatSync(target,{bigint:true});
@@ -34,7 +34,7 @@ function within(cwd,path) {
   return name!==`..` && !name.startsWith(`..${sep}`) && !isAbsolute(name);
 }
 
-function pathTool(cwd,name,path) {
+export function pathTool(cwd,name,path) {
   const parts = (path ?? '').split(delimiter);
   if (!parts.every(isAbsolute)) throw new Error('Verification requires an absolute PATH');
   for (const part of parts) {
@@ -74,19 +74,14 @@ function goEnv() {
   return Object.assign(env,goEnvironment);
 }
 
-// This supervision is only for the optional standalone profiles. Do not
-// alter the managed Node gate's TAP, timeout, or CI partition semantics.
-async function runProfile(cwd,tool,script,name,signal,Interrupted) {
-  const deadline = AbortSignal.timeout(120000);
+// Shared bounded process supervision. Node keeps its own TAP/interrupt handling.
+export async function supervised({cwd,tool,args,env,signal,Interrupted,timeout=120000,receiptPipe=false,go}) {
+  const deadline = AbortSignal.timeout(timeout);
   const stop = signal ? AbortSignal.any([signal,deadline]) : deadline;
   if (stop.aborted) throw new Interrupted();
-  const python = name==='python';
-  const stdio = ['ignore','pipe','pipe',...(python?['pipe']:[])];
-  const go = python ? undefined : goEvidence();
-  const child = spawn(tool,python?[...pythonArgs,script]:goArgs,{
-    cwd,detached:true,stdio,env:python?{...process.env}:goEnv()
-  });
-  const receipt = [];
+  const stdio = ['ignore','pipe','pipe',...(receiptPipe?['pipe']:[])];
+  const child = spawn(tool,args,{cwd,detached:true,stdio,env});
+  const receipt = [], stdout = [], stderr = [];
   let bytes = 0, receiptBytes = 0, interrupted = false, exited = false, spawnError = false;
   const status = await new Promise(resolve=>{
     const streams = child.stdio.filter(Boolean);
@@ -125,6 +120,7 @@ async function runProfile(cwd,tool,script,name,signal,Interrupted) {
         if (bytes>outputLimit || fd===3 && (receiptBytes+=chunk.length)>receiptLimit) { interrupt(); return; }
         if (fd===3) receipt.push(chunk);
         if (fd===1 && go?.write(chunk)) interrupt();
+        if (!go && !receiptPipe && fd!==3) (fd===1 ? stdout : stderr).push(chunk);
       });
     }
     child.once('exit',(_code,signal)=>{
@@ -146,7 +142,16 @@ async function runProfile(cwd,tool,script,name,signal,Interrupted) {
   });
   if (interrupted || stop.aborted || child.signalCode || !spawnError && !exited) throw new Interrupted();
   if (spawnError) throw new Error('Verification tool unavailable');
-  return python ? pythonEvidence(status,Buffer.concat(receipt).toString('latin1'),Interrupted) : go.finish(status);
+  const text = chunks => Buffer.concat(chunks).toString('latin1');
+  return {status,receipt:text(receipt),stdout:text(stdout),stderr:text(stderr)};
+}
+
+async function runProfile(cwd,tool,script,name,signal,Interrupted) {
+  const python = name==='python';
+  const go = python ? undefined : goEvidence();
+  const {status,receipt} = await supervised({cwd,tool,signal,Interrupted,go,receiptPipe:python,
+    args:python ? [...pythonArgs,script] : goArgs,env:python ? {...process.env} : goEnv()});
+  return python ? pythonEvidence(status,receipt,Interrupted) : go.finish(status);
 }
 
 export function resolveVerificationProfile(cwd,name,{check,CheckInterruptedError,digest}) {

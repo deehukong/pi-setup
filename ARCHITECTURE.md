@@ -170,6 +170,12 @@ Only M4 may collect new requirement details. A typed question consumes a Worker 
 
 The operator first approves inspection, then an immutable objective, measurable criteria, file allowlist, first plan and limits. Only this mode can replace pending work within that envelope without a committed manifest. The Planner proposes order and dependencies. Goal Workers have no shell or write tools: the host applies exact, nonempty text patches to selected files. The shared M4 attempt owns tests, cumulative review and final checks. The M12 workspace guard and M14 send-boundary checks protect every invocation. A task receipt is not a milestone or a goal verdict. Only a fresh Evidence Auditor can supply criterion-by-criterion evidence for completion at the last integrated revision. More work consumes the same budget. See [goal policy, execution limits and recovery](docs/goal.md).
 
+### M19 verification boundary
+
+[Managed selections](docs/m19-verification.md) extend the Node-only execution boundaries above. `workflows/check-contract.mjs` defines ordered steps and validates both legacy counts and explicit v3 evidence. `workflows/managed-checks.mjs` resolves a single contract before consent, composes the unmodified Node gate with bounded processes supervised by `workflows/profiles.mjs`, and rechecks tool and workspace identity between steps. `workflows/profiles-pytest.py` checks collection, phases, outcomes and optional simulator operations separately from terminal text.
+
+A v2 plan commits to a selection rather than arbitrary commands. The original attempt, serial chain, parallel integration and private journal still control execution. New records include the contract and ordered results; an old receipt can never authorize a different suite. M13’s standalone flag remains separate. The separate `/goal` v1 authorization and receipts remain Node-only. No autoload, new agent, scheduler or test-time tool installation.
+
 ## Knowledge lifecycle
 
 The [on-demand Markdown index](knowledge/README.md) links existing guidance and native skills. Capture reusable lessons as private proposals. Remove identifying project details, check for duplicates, document scope, alternatives, evidence and last verification, and require explicit human approval of the sanitized text. Never harvest sessions automatically.

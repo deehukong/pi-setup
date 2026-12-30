@@ -7,14 +7,16 @@ import {failureSummary} from './progress.mjs';
 import {implementationProjectClaimed,implementationProjectRoot,readWorkflowEvidence,requireWorkflowGitRoot} from './implementation.mjs';
 import {inspectMilestoneBoundary} from './milestone.mjs';
 import {milestoneId} from './milestone-plan.mjs';
-import {exactKeys,validTestCounts} from './milestone-state.mjs';
+import {exactKeys} from './milestone-state.mjs';
+import {validContract,validGate} from './check-contract.mjs';
 import {inspectParallelMilestone} from './parallel.mjs';
 
 const claimed = 'Project claimed; workflow status withheld.';
 const unavailable = 'Workflow status unavailable.';
 const hex = value => typeof value==='string' && /^[a-f0-9]{64}$/.test(value);
 const runId = value => typeof value==='string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value);
-const passed = counts => validTestCounts(counts) && counts.failed===0;
+// Only called after the complete count/contract validation in readTaskRecord.
+const passed = counts => counts?.failed===0;
 const taskPhases = new Set(['admitted','worker','tests','tested','reviewer','reviewed','final','checked','approved','blocked']);
 const clarificationStops = new Map([
   ['clarification_cancelled','Clarification cancelled, timed out or not approved.'],
@@ -80,19 +82,20 @@ export function readTaskRecord(root,id) {
   const text = readWorkflowEvidence(file,recordLimit);
   if (text===undefined) return;
   const value = JSON.parse(text);
-  if (!(JSON.stringify(value)===text && value?.version===1 && taskPhases.has(value.phase) && runId(value.run) &&
+  const modern = value?.version===3 && validContract(value.contract,value.contract?.checks);
+  if (!(JSON.stringify(value)===text && (value?.version===1 || modern) && taskPhases.has(value.phase) && runId(value.run) &&
     [value.task,value.index,value.revision].every(hex) && typeof value.head==='string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value.head) &&
     Number.isInteger(value.attempt) && value.attempt>=0 && value.attempt<=3 && Array.isArray(value.children) &&
     value.children.length>=Math.max(0,value.attempt-1) && value.children.length<=2*value.attempt &&
     value.children.every(runId) && new Set(value.children).size===value.children.length)) return null;
   const {phase,attempt,children,tests,verdict,finalTests,reason} = value;
-  if (!(exactKeys(value,'version','run','task','attempt','phase','head','index','revision','children',
+  if (!(exactKeys(value,'version','run','task','attempt','phase','head','index','revision','children',...(modern ? ['contract'] : []),
     ...(attempt ? ['tests','verdict','finalTests'] : []),...(phase==='blocked' ? ['reason'] : [])) &&
     (phase==='blocked' || (phase==='admitted')===(attempt===0)) &&
     (phase!=='blocked' || taskBlockReasons.has(reason)) &&
-    (!attempt || (tests===null || validTestCounts(tests)) &&
+    (!attempt || (tests===null || validGate(tests,value.contract)) &&
       (verdict===null || ['approve','changes_requested','blocked'].includes(verdict) && passed(tests)) &&
-      (finalTests===null || validTestCounts(finalTests) && verdict==='approve')) &&
+      (finalTests===null || validGate(finalTests,value.contract) && verdict==='approve')) &&
     coherentAttempt(value) && readWorkflowEvidence(file,recordLimit)===text)) return null;
   if (phase==='blocked' && clarificationStops.has(reason)) {
     if (!attempt || children.length!==attempt || tests!==null || verdict!==null || finalTests!==null ||
@@ -107,7 +110,8 @@ function taskStatus(root,id) {
   const record = readTaskRecord(root,id);
   if (record===undefined) return 'Task record not found.';
   if (!record) return unavailable;
-  if (record.phase==='approved') return 'Task has a recorded approval (historical only); not resumable.';
+  if (record.phase==='approved') return 'Task has a recorded approval (historical only); not resumable.'+
+    (record.contract ? ` Checks: ${record.contract.checks}.` : '');
   if (clarificationStops.has(record.reason)) return `Task blocked. ${implementationRecovery(record.reason)}`;
   const failure = failureSummary(record);
   if (failure) return `Task blocked or incomplete; not resumable. Last recorded attempt: ${record.attempt}; ${3-record.attempt} corrections remaining. ${failure}`;

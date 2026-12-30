@@ -4,6 +4,7 @@ import {writeFileSync} from 'node:fs';
 import {dirname,isAbsolute,join} from 'node:path';
 import {CheckInterruptedError,digest,ignoredPaths,maxReviewBytes,revision,sameGitIdentity} from './gates.mjs';
 import {stage} from './progress.mjs';
+import {managedChecks} from './managed-checks.mjs';
 import {ChildNotDispatchedError,UncertainChildEvidenceError,claimImplementationProject,dispatchImplementationChild,
   implementationAttempt,implementationProjectClaimed,implementationProjectRoot,readWorkflowEvidence,requireWorkflowGitRoot,
   workflowEvidenceStamp} from './implementation.mjs';
@@ -130,7 +131,8 @@ function acceptanceReport(input,state) {
     return [id,{criterionDigest:digest(criterion),dependsOn,files,tests,finalTests,verdict,revision,corrections}];
   }));
   const {tests,finalTests,verdict,revision} = state.tasks.at(-1);
-  return JSON.stringify({version:1,id:input.plan.id,tasks,integrated:{verdict,revision,tests,finalTests},
+  const header = state.start.contract ? {version:3,contract:state.start.contract} : {version:1};
+  return JSON.stringify({...header,id:input.plan.id,tasks,integrated:{verdict,revision,tests,finalTests},
     corrections:state.corrections,remainingCorrections:maxCorrections-state.corrections},null,2)+'\n';
 }
 
@@ -213,13 +215,16 @@ async function executeMilestone(options,mode) {
     admit(!implementationProjectClaimed(root),'Managed project is already claimed');
   } catch (error) { throw admissionFailure(error); }
 
+  const gate = managedChecks(cwd,input.plan.checks);
+  admit(!preview.state || preview.state.start.contract?.identity===gate.contract?.identity,'Milestone verification profile changed');
   let confirmed;
-  try { confirmed = await confirm({cwd,id,taskId:firstTaskId,plan:structuredClone(input.plan),planDigest:input.planDigest,
+  try { confirmed = await confirm({cwd,id,taskId:firstTaskId,...gate.facts,plan:structuredClone(input.plan),planDigest:input.planDigest,
     revision:initial.revision,corrections:preview.state?.corrections ?? 0,maxReviewBytes,...(batch ? {
       taskIds:[...batch.taskIds],maxAttempts:batch.maxAttempts,maxTokens:batch.maxTokens,checkpoint:preview.fingerprint
     } : {})}); }
   catch { throw new Error('Milestone confirmation unavailable'); }
   admit(confirmed===true,'Milestone approval required');
+  gate.assertCurrent();
   admit(!signal?.aborted,'Milestone interrupted before admission');
   let claim;
   try {
@@ -267,6 +272,8 @@ async function executeMilestone(options,mode) {
   };
   const stable = (expected,review=false,published=false) => {
     if (signal?.aborted) throw new CheckInterruptedError();
+    gate.assertCurrent();
+    if (gate.contract && !batch) verifyClaim();
     try {
       if (batch) {
         session();
@@ -312,7 +319,8 @@ async function executeMilestone(options,mode) {
       const receipt = {kind:'settled',revision:current,tests:null,verdict:null,finalTests:null};
       let outcome,stop;
       try {
-        outcome = await implementationAttempt({cwd,signal,attempt,stable,brief,reviewBrief,feedback,remaining:correctionsLeft(checkpoint.state),
+        outcome = await implementationAttempt({gate,signal,attempt,stable,brief,reviewBrief,feedback,remaining:correctionsLeft(checkpoint.state),
+          bindReview:gate.contract ? evidence=>digest(JSON.stringify([claim.token,input.planDigest,task.id,attempt,evidence])) : undefined,
           save:(_phase,facts)=>Object.assign(receipt,facts),
           run:batch ? async spec=>{
             const verify = () => stable(receipt.revision);
@@ -328,7 +336,8 @@ async function executeMilestone(options,mode) {
           } : spec=>{
             if (signal?.aborted) throw new CheckInterruptedError();
             checkpoint.verify(claim);
-            return dispatchImplementationChild(launch,spec,children);
+            const verify = () => { checkpoint.verify(claim); stable(receipt.revision); };
+            return dispatchImplementationChild(gate.contract ? child=>launch(child,verify) : launch,spec,children);
           },afterWorker:after=>requireTaskDelta(before,after,taskStart,owned)});
       } catch (error) {
         if (error instanceof UncertainChildEvidenceError || error instanceof MilestoneCheckpointError ||
@@ -356,7 +365,7 @@ async function executeMilestone(options,mode) {
   try {
     if (!checkpoint.state) {
       const {head,headRef,index,indexFlags,revision} = taskStart;
-      append({kind:'start',version:1,id,run:claim.token,planDigest:input.planDigest,head,headRef,index,indexFlags,revision});
+      append({kind:'start',version:1,...gate.record,id,run:claim.token,planDigest:input.planDigest,head,headRef,index,indexFlags,revision});
     }
     for (;;) {
       const blocked = await runTask();

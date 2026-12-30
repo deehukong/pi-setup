@@ -12,9 +12,8 @@ const hex = value => typeof value==='string' && /^[a-f0-9]{64}$/.test(value);
 const runId = value => typeof value==='string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value);
 export const exactKeys = (value,...keys) => value && typeof value==='object' && !Array.isArray(value) &&
   Reflect.ownKeys(value).length===keys.length && keys.every(key=>Object.hasOwn(value,key));
-const count = value => Number.isSafeInteger(value) && value>=0;
-export const validTestCounts = value => exactKeys(value,'total','passed','failed') && count(value.total) && count(value.passed) &&
-  count(value.failed) && value.total>0 && value.passed+value.failed===value.total;
+export {validTestCounts} from './check-contract.mjs';
+import {validGate,validContract} from './check-contract.mjs';
 const settledReasons = new Set(['worker_not_completed','review_not_approved','corrections_exhausted','child_not_dispatched',
   'invalid_evidence_or_drift','out_of_scope','required_output_missing']);
 export class MilestoneCheckpointError extends Error {
@@ -30,8 +29,9 @@ export function flushDirectory(path) {
 function replay(events,plan,planDigest) {
   if (!events.length) return;
   const [start,...history] = events;
-  requireState(exactKeys(start,'kind','version','id','run','planDigest','head','headRef','index','indexFlags','revision') &&
-    start.kind==='start' && start.version===1 && start.id===plan.id && runId(start.run) && start.planDigest===planDigest &&
+  requireState(exactKeys(start,'kind','version','id','run','planDigest','head','headRef','index','indexFlags','revision',
+    ...(plan.checks ? ['contract'] : [])) && (plan.checks ? start.version===3 && validContract(start.contract,plan.checks) : start.version===1) &&
+    start.kind==='start' && start.id===plan.id && runId(start.run) && start.planDigest===planDigest &&
     typeof start.head==='string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(start.head) &&
     [start.headRef,start.index,start.indexFlags,start.revision].every(hex));
   const state = {start,revision:start.revision,corrections:0,phase:'admitted',tasks:[],children:[]};
@@ -57,11 +57,11 @@ function replay(events,plan,planDigest) {
         hex(event.revision) && Array.isArray(event.children) && event.children.length<=2 &&
         event.children.every(id=>runId(id) && !state.children.includes(id)) && new Set(event.children).size===event.children.length &&
         // Tests require an effective task change. Only passed tests admit a second child.
-        (event.tests===null ? event.children.length<=1 : validTestCounts(event.tests) && event.revision!==taskRevision &&
+        (event.tests===null ? event.children.length<=1 : validGate(event.tests,start.contract) && event.revision!==taskRevision &&
           (event.children.length===1 || event.children.length===2 && event.tests.failed===0)) &&
         (event.verdict===null || ['approve','changes_requested','blocked'].includes(event.verdict) &&
           event.tests?.failed===0 && event.children.length===2) &&
-        (event.finalTests===null || validTestCounts(event.finalTests) && event.verdict==='approve'));
+        (event.finalTests===null || validGate(event.finalTests,start.contract) && event.verdict==='approve'));
       const correctionNeeded = event.tests?.failed>0 || event.verdict==='changes_requested' || event.finalTests?.failed>0;
       if (event.outcome==='approved') {
         requireState(event.reason===null && event.revision!==taskRevision && event.verdict==='approve' && event.finalTests?.failed===0);

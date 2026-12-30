@@ -86,6 +86,32 @@ async function reportFor(f,findings=[first],extra) {
   assert.equal(result.phase,'audited',JSON.stringify(result));
   return result.report;
 }
+test('M19 selected revision binds native checks to the original single-use HEAD',async t=>{
+  const f = fixture(t);
+  const old = process.env.PATH;
+  t.after(()=>{process.env.PATH=old;});
+  process.env.PATH = `${f.home}:${old}`;
+  writeFileSync(join(f.home,'swiftc'),`#!/bin/sh
+while [ "$#" -gt 2 ]; do shift; done
+printf '#!/bin/sh\\necho Probe passed\\n' > "$2"
+chmod +x "$2"`,{mode:0o755});
+  f.write('pi-checks.json',JSON.stringify({version:1,swift:{sources:['A.swift'],test:'Probe.swift'}}));
+  for (const name of ['A.swift','Probe.swift']) f.write(name,'fixture');
+  f.git('add','-A'); f.git('commit','-qm','native inputs');
+  const report = await reportFor(f);
+  const result = await f.revise(report,{checks:'swift',confirm:facts=>facts.checks==='swift',launch:spec=>{
+    if (spec.agent==='worker') return implement(f,spec);
+    const revision = /swift-test: 1\/1: 2\/2 passed, no skips\. Review revision ([a-f0-9]{64})\./.exec(spec.task)?.[1];
+    return child(spec,{revision,verdict:'approve',findings:''});
+  }});
+  assert.equal(result.phase,'approved');
+  assert.equal(result.finalTests.steps[1].check,'swift-test');
+  assert.match(f.status(),/Checks: swift/);
+  assert.equal(f.runs(),0);
+  f.reset();
+  expectBlocked(await f.revise(report,{checks:'node',confirm:noCall}),'task_already_used');
+});
+
 async function waitForRuns(f,n) {
   for (let i=0;i<400;i++) {
     if (f.runs()>=n) return;

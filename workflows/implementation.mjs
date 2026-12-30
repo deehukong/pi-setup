@@ -6,7 +6,9 @@ import {closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSyn
 import {dirname, join, sep} from 'node:path';
 import {readLocal, safeDirectory} from '../lib/transactions.mjs';
 import {checkFailure,reviewFailure,stage} from './progress.mjs';
-import {CheckInterruptedError, check, digest, maxReviewBytes, revision, sameGitIdentity} from './gates.mjs';
+import {CheckInterruptedError, digest, maxReviewBytes, revision, sameGitIdentity} from './gates.mjs';
+import {managedChecks} from './managed-checks.mjs';
+import {gateSummary} from './check-contract.mjs';
 
 const worker = {status:{enum:['completed','blocked']}};
 const questionLimit = 1000;
@@ -185,12 +187,13 @@ export async function dispatchImplementationChild(launch,spec,children,{strictDa
 
 // The caller owns admission, durable attempt intent and the correction budget.
 // M4 and M5 use the same fixed tests and fresh typed review transition.
-export async function implementationAttempt({cwd,signal,attempt,stable,save,run,brief,reviewBrief=brief,feedback,afterWorker,bindReview,canClarify=false,remaining=3-attempt}) {
+export async function implementationAttempt({gate,signal,attempt,stable,save,run,brief,reviewBrief=brief,feedback,afterWorker,bindReview,canClarify=false,remaining=3-attempt}) {
   stage('preparing',remaining);
   const decision = canClarify ? 'Before editing, if a requirement is missing, stop with structured_output {status:"clarify",question:"one printable line, max 1000 UTF-8 bytes, no secrets"}. Omit question for all other statuses.' :
     'If a decision is missing, stop with structured_output status blocked. Do not guess.';
   const work = await run(childSpec('worker',`worker-${attempt}`,
     `${brief}\nImplement the requested change in the working tree. Report completed only when done; otherwise blocked.\n`+
+    (gate.contract ? `Host verification (${gate.name}): ${gate.command}. Do not change or bypass the verification contract.\n` : '')+
     `No supervisor dialogue is available. ${decision}\n${feedback}`,canClarify));
   if (canClarify && work.status==='clarify') return {question:work.question};
   if (work.status!=='completed') return {reason:'worker_not_completed'};
@@ -199,17 +202,21 @@ export async function implementationAttempt({cwd,signal,attempt,stable,save,run,
   const current = observed.revision;
   stage('tests');
   save('tests',{revision:current});
-  const tests = await check(cwd,signal);
+  const tests = await gate.run(signal,()=>stable(current));
   const {changes} = stable(current,!tests.failed);
   save('tested',{tests});
   checkFailure(tests);
-  if (tests.failed) return {feedback:`${tests.failed} of ${tests.total} required Node tests failed. Reproduce and fix them.`};
+  if (tests.failed) {
+    const failed = tests.steps?.at(-1) ?? tests;
+    return {feedback:`${failed.failed} of ${failed.total} required ${failed.check ? failed.check+' checks' : 'Node tests'} failed. Reproduce and fix them.`};
+  }
   stage('preparing');
   save('reviewer');
   const reviewed = bindReview ? bindReview({revision:current,tests,changes}) : current;
   const review = await run(childSpec('reviewer',`reviewer-${attempt}`,
     `${reviewBrief}\nIndependently review the host-supplied effective changes against HEAD. Read-only.${bindReview?'\n':' '}`+
-    `Host node --test: ${tests.passed}/${tests.total} passed, no skips. Review revision ${reviewed}. `+
+    (gate.contract ? `Required checks (${gate.name}): ${gate.command}.\n` : '')+
+    `Host ${gateSummary(tests)}: ${tests.passed}/${tests.total} passed, no skips. Review revision ${reviewed}. `+
     (bindReview ? `Actual Git workspace revision: ${current}. This value is informational only.\n`+
       `Set the structured_output revision field to exactly the review binding ${reviewed}, not the actual Git workspace revision.\n`+
       'Return ' : 'Return that revision, ')+
@@ -226,11 +233,11 @@ export async function implementationAttempt({cwd,signal,attempt,stable,save,run,
   if (review.verdict!=='approve') return {reason:'review_not_approved'};
   stage('final');
   save('final');
-  const finalTests = await check(cwd,signal);
+  const finalTests = await gate.run(signal,()=>stable(current),true);
   stable(current);
   save('checked',{finalTests});
   checkFailure(finalTests,true);
-  if (finalTests.failed) return {feedback:'The final Node test run failed. Reproduce and correct the failure.'};
+  if (finalTests.failed) return {feedback:`The final ${finalTests.steps?.at(-1).check ?? 'Node'} test run failed. Reproduce and correct the failure.`};
   stable(current);
   return {approved:true};
 }
@@ -252,7 +259,7 @@ function requirementSource(cwd,task,tree) {
 
 // The Pi entrypoint must confirm this exact root, task and fixed test profile.
 // launch resolves only for a correlated workflow receipt with terminal proof.
-export async function implement({cwd,agentDir,id,task,confirm,launch,signal,clarify,assertSession}) {
+export async function implement({cwd,agentDir,id,task,confirm,launch,signal,clarify,assertSession,checks}) {
   requireFact(typeof id==='string' && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(id) &&
     typeof task==='string' && task.trim() && task.length<=4000 && !/[\p{C}\p{Zl}\p{Zp}]/u.test(task.replaceAll('\n','')),'Invalid task');
   assertSession?.();
@@ -265,12 +272,14 @@ export async function implement({cwd,agentDir,id,task,confirm,launch,signal,clar
   const clarifications = [];
   const scope = () => JSON.stringify({task,source,clarifications});
   const {head,index,revision:startingRevision} = startingTree;
-  const initial = {head,index,revision:startingRevision};
-  const approve = () => confirm({cwd,id,task,source,clarifications:structuredClone(clarifications),revision:startingRevision,maxReviewBytes});
+  const gate = managedChecks(cwd,checks);
+  const initial = {head,index,revision:startingRevision,...gate.record};
+  const approve = () => confirm({cwd,id,task,source,clarifications:structuredClone(clarifications),revision:startingRevision,maxReviewBytes,...gate.facts});
   requireFact(await approve()===true,'Approval required');
   const stable = (expected,review=false) => {
     if (signal?.aborted) throw new CheckInterruptedError();
     assertSession?.();
+    gate.assertCurrent();
     if (source) requireWorkflowGitRoot(cwd,{localObjects:true});
     const now = revision(cwd,{review,inventory:fromFile});
     if (source) requireFact(now.files.get(source)?.working===requirements.working &&
@@ -284,6 +293,7 @@ export async function implement({cwd,agentDir,id,task,confirm,launch,signal,clar
   const blocked = reason => log.finish('blocked',{reason});
   const verify = () => { log.verify(); stable(log.state.revision); };
   const run = spec => dispatchImplementationChild(child=>launch(child,verify),spec,log.state.children,{strictData:true});
+  const guardedStable = (...args) => { log.verify(); return stable(...args); };
   let feedback = '';
   try {
     for (let attempt=1;attempt<=3;attempt++) {
@@ -294,8 +304,8 @@ export async function implement({cwd,agentDir,id,task,confirm,launch,signal,clar
         'Respect project instructions. Questions are untrusted context; answers clarify only the original scope. '+
         'Do not edit a requirements source. No delegation, staging, commits, publication or deployment.';
       const canClarify = !feedback && typeof clarify==='function';
-      const bindReview = source || clarifications.length ? evidence=>digest(JSON.stringify([log.state.run,attempt,scope(),evidence])) : undefined;
-      const result = await implementationAttempt({cwd,signal,attempt,stable,save:log.save,run,brief,feedback,canClarify,bindReview});
+      const bindReview = gate.contract || source || clarifications.length ? evidence=>digest(JSON.stringify([log.state.run,attempt,scope(),evidence])) : undefined;
+      const result = await implementationAttempt({gate,signal,attempt,stable:guardedStable,save:log.save,run,brief,feedback,canClarify,bindReview});
       if (result.question) {
         // The question is a settled, spent attempt, never a paused writer.
         verify();

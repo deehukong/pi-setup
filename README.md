@@ -2,7 +2,7 @@
 
 A personal, portable development environment built on upstream [Pi](https://pi.dev) and [pi-subagents](https://github.com/nicobailon/pi-subagents). Previously `pi-model-tiers`; existing clones can [update their remote](docs/migration.md#existing-clones) without recloning.
 
-Bootstrap and verify a user-scoped Pi installation, [initialize a project](#initialize-a-project), consult the [knowledge index](knowledge/README.md) or opt into managed workflows with standalone Node, Python and Go checks. [model-tiers.json](model-tiers.json) controls startup and role models, thinking levels and context limits. [Controlled upgrades](#controlled-upgrades) are explicit and never replace your current runtime.
+Bootstrap and verify a user-scoped Pi installation, [initialize a project](#initialize-a-project), consult the [knowledge index](knowledge/README.md) or opt into managed workflows with [Node, Python, Swift and iOS checks](#managed-verification-profiles-m19). Standalone Go and Python unittest checks are also available. [model-tiers.json](model-tiers.json) controls startup and role models, thinking levels and context limits. [Controlled upgrades](#controlled-upgrades) are explicit and never replace your current runtime.
 
 [Architecture](ARCHITECTURE.md) · [Decisions](DECISIONS.md) · [Baseline and gaps](docs/baseline.md) · [Migration](docs/migration.md) · [Milestones](MILESTONES.md) · [Agent instructions](AGENTS.md)
 
@@ -152,6 +152,31 @@ Approve the read-only planning call first. **Check the complete criteria, writab
 
 Keep Pi open. Pause is cooperative; wait for `paused` before changing session or model. Only `/goal resume` at an unchanged verified pause with fresh consent can continue. For uncertain work preserve the claim and inspect native evidence, **never retry by deleting state**. See [limits, reports, recovery and a reproducible demo](docs/goal.md).
 
+## Managed verification profiles (M19)
+
+The separate `/goal` workflow remains Node-only. For the commands below, use `--checks` **first** for a single invocation. Choose one or more of `node`, `python`, `swift`, `ios`, separated by commas without spaces or repeats. The host runs them in order. A missing tool, unknown name or invalid result blocks execution; there is no detection, installation, skip or fallback. Without a selection, the default remains Node.
+
+```text
+/pi-verify --checks python
+/pi-review --checks python,swift Check the data boundary
+/pi-implement --checks swift fix-range Reject empty ranges and extend the native probe
+/pi-revise --checks python 0123456789abcdef 1,3
+/pi-plan --checks python,swift,ios Add offline search and device coverage
+```
+
+| Selection | Required evidence |
+| --- | --- |
+| `node` | The existing full `node --test --test-reporter=tap` gate. |
+| `python` | `uv lock --check` offline, `ruff check .` without fixes, `mypy .` without incremental results, and pytest discovery through the bundled runner. Use a prepared **external** test venv on `PATH` and a project with `pyproject.toml` and `uv.lock`. |
+| `swift` | Swift 6 native compilation with warnings as errors, then execution of a named assertion probe. |
+| `ios` | Apple silicon, Xcode and simulator runtime: compile the app for the simulator, then run the named pytest integration suite with verified private device lifecycle. No physical device or distribution signing. |
+
+Swift and iOS require an unchanged committed `pi-checks.json` naming exact inputs, not commands. Read [setup, native test contracts and limits](docs/m19-verification.md) before use. **Run `/pi-verify --checks …` first** to exercise the exact selection without a Worker. Tests and builds are not sandboxed. Review project instructions, dependencies, test discovery, simulator behavior and data access before approving anything.
+
+For **all milestone modes**, select checks in the committed plan, not a command-line override. Use the [M5 manifest](#managed-milestones-m5) with `"version": 2` and a top-level `"checks": "python,swift,ios"` (or another explicit selection). Version 1 always means Node; use it for Node alone. `/pi-plan --checks …` requires the matching draft but never executes it. `/pi-milestone` and `/pi-resume` keep their existing syntax. A pause pins the selection and tool identity, not permission to continue. Preserve private receipts and the original tools, paths and checkout. Never edit a receipt or switch profiles to bypass a stop.
+
+The standalone [M13 `--profile python`](#verification-profiles-m13) still means **unittest**, not the new Python checks. Do not combine `--profile` and `--checks`.
+
 ## Managed planning (M9)
 
 Start a dedicated, persisted session from a trusted, clean Git project root. Use the same pinned setup and precautions as [managed implementation](#managed-implementation-m4). The checkout supplying the extension must also supply the user package Planner. Bare `pi` does not enable managed commands.
@@ -165,7 +190,7 @@ pi -e /absolute/path/to/pi-setup/extensions/implementation.ts
 ```
 
 1. **Approve planning only** after checking the goal, project and revision. The Planner and independent Reviewer have read-only project tools, not a filesystem sandbox. Model calls can cost money. Pi, pi-subagents and providers may retain your goal, answers, files and draft. Do not include secrets. Use a single line of up to 4,000 UTF-8 bytes for the goal and each answer.
-2. Answer up to two clarification questions, or cancel. For broad goals, select one independently executable milestone. The Planner must cite tracked files and propose ordered tasks for the [M5 Node profile](#managed-milestones-m5). A fresh Reviewer must approve the exact draft before it can be offered for saving. Rejection stops the run.
+2. Answer up to two clarification questions, or cancel. For broad goals, select one independently executable milestone. The Planner must cite tracked files and propose ordered tasks for the selected checks (default: [M5 Node](#managed-milestones-m5)). A fresh Reviewer must approve the exact draft before it can be offered for saving. Rejection stops the run.
 3. **Review the entire JSON and destination.** Decline to keep it as a preview only. Saving creates `milestones/<id>.json` without overwriting anything, creating `milestones/` if necessary. It does not edit project guidance or ignore rules, create a report, stage files, commit, run tests or start implementation.
 4. If you later decide to execute, inspect the saved file and its permissions, ensure `/milestones/<id>.report.json` is ignored and absent, and manually commit the plan and any intended ignore change. Start from a clean checkout and request the first task separately with `/pi-milestone <id> <first-task-id>`. The draft review does **not** approve a future implementation.
 
@@ -175,7 +200,7 @@ See [planning limits, verification and recovery](docs/m9-verification.md) before
 
 **Do not rely on results from checkpoint `3f4afd7`.** It can accept malformed test diagnostics or duplicate runner closures. The [remediation](docs/m4-verification.md#post-checkpoint-remediation) requires strictly framed successful Node test records and exactly one closure for the designated runner. Reverify earlier results on the corrected code.
 
-`/implement` is still a prompt. **`/pi-implement` is a separate, explicitly loaded extension**, not enabled by bootstrap. Use it only for a trusted Git project whose approved suite is exactly `node --test --test-reporter=tap`. Review the extension and project first: tests run code from the working tree with your privileges, and child and parent turns can incur charges. Use an isolated environment when needed. Keep secrets out of the requirements and changes: the Reviewer and its model provider receive changed text, which may be retained upstream.
+`/implement` is still a prompt. **`/pi-implement` is a separate, explicitly loaded extension**, not enabled by bootstrap. Use it only for a trusted Git project whose approved suite matches the selected [managed checks](#managed-verification-profiles-m19) (default: `node --test --test-reporter=tap`). Review the extension and project first: tests run code from the working tree with your privileges, and child and parent turns can incur charges. Use an isolated environment when needed. Keep secrets out of the requirements and changes: the Reviewer and its model provider receive changed text, which may be retained upstream.
 
 Start a fresh, dedicated Pi session at the project's canonical Git root with the pinned user installation and a persisted session. Use the actual checkout path and the same agent directory as bootstrap:
 
@@ -218,7 +243,7 @@ Keep the private records under `<target>/pi-setup/implementation/`. Do not delet
 
 ## Managed milestones (M5)
 
-`/milestone` is advisory. **`/pi-milestone <milestone-id> <next-task-id>`** is provided by the same explicitly loaded extension as [M4](#managed-implementation-m4). Use the same trusted Node test profile, private agent directory and dedicated session precautions. This form runs one task at a time. It never stages, commits, merges, pushes or deploys.
+`/milestone` is advisory. **`/pi-milestone <milestone-id> <next-task-id>`** is provided by the same explicitly loaded extension as [M4](#managed-implementation-m4). Use the [committed check selection](#managed-verification-profiles-m19), same private agent directory and dedicated session precautions. This form runs one task at a time. It never stages, commits, merges, pushes or deploys.
 
 Before starting, review and commit a plan in the **target project**, for example `milestones/import.json`:
 
@@ -250,7 +275,7 @@ By default `/pi-milestone` and `/pi-resume` still run just one task. To authoriz
 ```
 
 - Name exactly the next 2–4 committed tasks in order. Start clean or from a verified pause. Check the whole plan, files, costs and stop conditions. Each task still runs serially with its own checks and cumulative independent review. The project stays claimed between tasks.
-- Four attempts allow at most four Workers, four Reviewers and eight full Node checks. This includes the two corrections shared across the whole milestone. Before starting a task the host must have room for its initial attempt **and all remaining corrections**. In this example `--max-attempts 3` would pause after `parse` even if it passed immediately.
+- Four attempts allow at most four Workers, four Reviewers and eight full passes through the selected checks. This includes the two corrections shared across the whole milestone. Before starting a task the host must have room for its initial attempt **and all remaining corrections**. In this example `--max-attempts 3` would pause after `parse` even if it passed immediately.
 - `--max-tokens` stops **new child launches** after the selected total of reported child tokens is reached. It is **not a billing cap**. One running child can overshoot; provider pricing, parent notifications and other charges are outside that total. Do not use this mode if a hard spending ceiling is required.
 - A verified pause needs new approval to continue. Running out of tokens mid-task can leave blocked work, not a resumable pause. No automatic restart, staging, commit or publication. See [limits, recovery and evidence](docs/m14-verification.md).
 
@@ -276,7 +301,7 @@ Use a fresh dedicated [opt-in session](#managed-implementation-m4), a clean full
 
 - Name the entire unstarted plan in order. Each Worker must edit or add every file it owns: regular `0644` UTF-8 text in existing directories only. No shared files, dependencies, mode changes, deletions or new directories. If the tasks need one another, use serial execution.
 - The Workers run in separate Git worktrees, **not sandboxes**. They share Git metadata, can use linked dependencies and run with your privileges. The runtime stages changes in the child worktrees and normally retains them and their branches. Review setup hooks and stop other writers first.
-- Approval allows the host to apply both verified changes together to the source working tree, **without staging the source**. The full Node suite must pass before and after a fresh independent review of the combined result. Inspect `/pi-status milestone docs`, the source diff and `milestones/docs.report.json`. There is no automatic commit, push or cleanup.
+- Approval allows the host to apply both verified changes together to the source working tree, **without staging the source**. The full selected suite must pass before and after a fresh independent review of the combined result. Inspect `/pi-status milestone docs`, the source diff and `milestones/docs.report.json`. There is no automatic commit, push or cleanup.
 - **Single use, no retries or resume.** On a block preserve the source, worktrees, branches, claims and private evidence. Changes may already be applied. Do not resume the native children, reset the checkout or switch to serial execution to bypass a stop. See [recovery and verification](docs/m15-verification.md).
 
 ## Status, resume and help (M10)
@@ -333,7 +358,7 @@ pi -e /absolute/path/to/pi-setup/extensions/implementation.ts
 /pi-review Check empty-input handling and CLI exit codes
 ```
 
-Each invocation requires its **own confirmation**. Check the directory, revision and scope before accepting. Both commands run `node --test --test-reporter=tap` by default, or the [explicitly chosen profile](#verification-profiles-m13), with your privileges. Test code can change files or access external resources; these are not sandboxed or purely read-only commands.
+Each invocation requires its **own confirmation**. Check the directory, revision and scope before accepting. Both commands run `node --test --test-reporter=tap` by default, or the [explicitly chosen profile](#verification-profiles-m13) or [managed checks](#managed-verification-profiles-m19), with your privileges. Test code can change files or access external resources; these are not sandboxed or purely read-only commands.
 
 - **`/pi-verify`** runs the selected suite once on a clean or modified supported checkout and makes no model calls. It accepts only the optional profile flag. A pass means the check passed at the displayed revision, not that a Reviewer approved it.
 - **`/pi-review [focus]`** requires at least one effective change in the raw comparison against HEAD. A permission difference can count even when `git status` reports a clean checkout. It runs the suite first, then sends the complete supported changes against HEAD and passing counts to a fresh read-only Reviewer. A positive verdict triggers a final test run. Only a matching verdict, passing final tests and unchanged workspace can produce `approved`. The optional focus is one printable line of up to 4,000 UTF-8 bytes, not a path filter or command.
@@ -358,7 +383,7 @@ Start a [dedicated opt-in session](#standalone-checks-and-review-m11) at the roo
 /pi-revise 0123456789abcdef 1,3
 ```
 
-4. **Confirm the selected work separately.** Check the revision, proposed fixes and combined file scope. Decline if anything is wrong. Approval allows a Worker to edit and runs the [fixed Node tests and independent review](#managed-implementation-m4). The host checks for edits outside scope; it cannot prevent or undo writes. Tests and the Worker run with your privileges.
+4. **Confirm the selected work separately.** Check the revision, proposed fixes and combined file scope. Decline if anything is wrong. Approval allows a Worker to edit and runs the [selected tests and independent review](#managed-implementation-m4). The host checks for edits outside scope; it cannot prevent or undo writes. Tests and the Worker run with your privileges.
 
 Choose the whole batch carefully. Only **one admitted revision batch per HEAD commit** is allowed in the same checkout and agent directory, including after a restart or another audit. It gets one initial attempt and at most two corrections total. Changing the selection cannot reset that allowance. Nothing stages or commits the result. Preserve changes and any remaining claim if blocked.
 
@@ -383,7 +408,7 @@ In the [same opt-in session](#standalone-checks-and-review-m11), choose a profil
 
 There is no project detection, saved preference, shell command or fallback. Install the trusted tool separately and make it available on `PATH` before starting Pi. A missing tool blocks that profile. In mixed-language projects each invocation covers only one suite; a passing result says nothing about the others. Review uses the same profile before review and after approval. Check the displayed command before confirming. Tests run project code with your privileges and can have external effects.
 
-Profiles do not change planning, implementation, milestones, resume or selected revisions. Their existing Node requirements and recorded evidence remain unchanged. See [profile prerequisites, evidence and limits](docs/m13-verification.md).
+`--profile` remains standalone only. Use [M19 `--checks`](#managed-verification-profiles-m19) for managed execution and mixed suites. See [profile prerequisites, evidence and limits](docs/m13-verification.md).
 
 ## Change a tier
 
@@ -438,7 +463,7 @@ Run `npm test` for the full isolated synthetic suite. The [CI matrix](.github/wo
 node --input-type=module -e 'import {checkCiSuite} from "./workflows/gates.mjs"; console.log(await checkCiSuite(process.cwd()))'
 ```
 
-Each group has the same strict TAP checks and 120-second deadline. A failed, skipped, empty or interrupted group blocks the job. Only CI uses groups: managed workflows still require the entire project suite in one run within 120 seconds.
+Each group has the same strict TAP checks and 120-second deadline. A failed, skipped, empty or interrupted group blocks the job. Only CI uses groups: managed Node verification still requires the entire project suite in one run within 120 seconds.
 
 See [M3 verification](docs/m3-verification.md) for resource precedence tests, [M5 verification](docs/m5-verification.md) for the separate offline smokes, [M6 verification](docs/m6-verification.md) for initialization and sync isolation, [M7 evidence](docs/m7-verification.md) for the cross-platform matrix and upgrade smoke, [M11 verification](docs/m11-verification.md) for standalone checks and independent review, [M12 verification](docs/m12-verification.md) for project audits and scoped revisions, [M13 verification](docs/m13-verification.md) for language profiles, [M14 verification](docs/m14-verification.md) for bounded continuation, [M15 verification](docs/m15-verification.md) for isolated pairs and [M16 verification](docs/m16-verification.md) for launch and rollback checks.
 

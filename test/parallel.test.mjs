@@ -30,7 +30,7 @@ process.env.GIT_CONFIG_GLOBAL = '/dev/null';
 process.env.GIT_ATTR_NOSYSTEM = '1';
 test.after(()=>process.umask(oldMask));
 
-function fixture(t,{sha256=false}={}) {
+function fixture(t,{sha256=false,checks}={}) {
   const home = realpathSync.native(mkdtempSync(join(tmpdir(),'parallel fixture ')));
   t.after(()=>rmSync(home,{recursive:true,force:true}));
   const cwd = join(home,'source checkout'), agentDir = join(home,'private agent');
@@ -46,6 +46,18 @@ function fixture(t,{sha256=false}={}) {
     {id:'alpha',criterion:'Change the alpha fixture only',dependsOn:[],files:['src/alpha.txt','src/alpha-new.txt']},
     {id:'beta',criterion:'Change the beta fixture only',dependsOn:[],files:['beta.txt']}
   ]};
+  if (checks) {
+    Object.assign(plan,{version:2,checks});
+    const path = process.env.PATH;
+    t.after(()=>{process.env.PATH=path;});
+    process.env.PATH = `${home}:${path}`;
+    writeFileSync(join(home,'swiftc'),`#!/bin/sh
+while [ "$#" -gt 2 ]; do shift; done
+printf '#!/bin/sh\\necho Probe passed\\n' > "$2"
+chmod +x "$2"`,{mode:0o755});
+    put(join(cwd,'pi-checks.json'),JSON.stringify({version:1,swift:{sources:['A.swift'],test:'Probe.swift'}}));
+    for (const name of ['A.swift','Probe.swift']) put(join(cwd,name),'fixture');
+  }
   put(manifest,JSON.stringify(plan));
   put(join(cwd,'.gitignore'),'/milestones/pair.report.json\n');
   put(join(cwd,'src/alpha.txt'),'old α\n');
@@ -120,7 +132,7 @@ function fixture(t,{sha256=false}={}) {
     assert.notEqual(binding,revision(cwd).revision);
     assert.ok(spec.task.includes(`Actual Git workspace revision: ${revision(cwd).revision}.`));
     assert.ok(spec.task.includes('structured_output.revision'));
-    assert.ok(spec.task.includes('Host node --test: 1/1 passed, no skips.'));
+    assert.ok(spec.task.includes(checks ? 'swift-test: 1/1: 3/3 passed, no skips.' : 'Host node --test: 1/1 passed, no skips.'));
     for (const task of plan.tasks) assert.ok(spec.task.includes(task.criterion));
     const changes = JSON.parse(spec.task.split('\n').at(-1));
     assert.deepEqual(changes,JSON.parse(revision(cwd,{review:true}).changes));
@@ -188,6 +200,17 @@ test('parallelMilestone integrates two staged native-layout worktrees, runs two 
   git(f.cwd,'branch','same-commit');
   git(f.cwd,'symbolic-ref','HEAD','refs/heads/same-commit');
   assert.equal(f.status(),unavailable);
+});
+
+test('M19 parallel pair binds both gates to the committed selection',async t=>{
+  const f = fixture(t,{checks:'node,swift'});
+  const result = await f.run({confirm:facts=>facts.checks==='node,swift'});
+  assert.equal(result.phase,'approved');
+  const report = JSON.parse(read(f.report));
+  assert.equal(report.version,3);
+  assert.equal(report.checks,'node,swift');
+  assert.deepEqual(report.integrated.tests,report.integrated.finalTests);
+  assert.equal(f.status(),'Parallel milestone approved.');
 });
 
 test('parallelMilestone supports the same raw patch and report contract with SHA-256 Git objects',async t=>{

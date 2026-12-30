@@ -31,12 +31,13 @@ export async function observeManaged({status,report,signal},run) {
   if (signal?.aborted) close();
   else signal?.addEventListener('abort',close,{once:true});
   const view = {
-    stage(key,remaining) {
+    stage(key,remaining,check) {
       if (closed || !stages.has(key)) return;
       if (Number.isSafeInteger(remaining) && remaining>=0 && remaining<=2) {
         budget = ` · ${remaining} correction${remaining===1?'':'s'} remaining`;
       }
       label = stages.get(key);
+      if (['node','uv-lock','ruff','mypy','pytest','swift-build','swift-test','ios-build','ios-integration'].includes(check)) label += `: ${check}`;
       render();
     },
     report(text) { if (!closed && text) display(report,text); }
@@ -47,7 +48,7 @@ export async function observeManaged({status,report,signal},run) {
   } finally { close(); }
 }
 
-export function stage(key,remaining) { observer.getStore()?.stage(key,remaining); }
+export function stage(key,remaining,check) { observer.getStore()?.stage(key,remaining,check); }
 
 function failedCounts(counts,final) {
   const {total,passed,failed} = counts ?? {};

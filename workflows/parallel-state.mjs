@@ -6,7 +6,8 @@ import {safeDirectory} from '../lib/transactions.mjs';
 import {digest} from './gates.mjs';
 import {readWorkflowEvidence,workflowEvidenceStamp} from './implementation.mjs';
 import {admit} from './milestone-plan.mjs';
-import {exactKeys,flushDirectory,validTestCounts} from './milestone-state.mjs';
+import {exactKeys,flushDirectory} from './milestone-state.mjs';
+import {validContract,validGate} from './check-contract.mjs';
 
 const files = ['intent.json','pair.json','outcome.json'];
 const stat = path => lstatSync(path,{throwIfNoEntry:false,bigint:true});
@@ -15,7 +16,7 @@ const directory = (root,id) => join(root,`milestone-${digest(id)}`);
 const limit = 4096;
 export const hexDigest = value => typeof value==='string' && /^[a-f0-9]{64}$/.test(value);
 export const nativeRunId = value => typeof value==='string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value);
-export const passes = counts => validTestCounts(counts) && counts.failed===0;
+export const passes = (counts,contract) => validGate(counts,contract) && counts.failed===0;
 export const laneStops = ['out_of_scope','worker_not_completed','required_output_missing'];
 const testStops = ['tests_failed','review_not_approved','final_tests_failed'];
 const requireState = ok => admit(ok,'Parallel milestone state unavailable or invalid');
@@ -88,7 +89,7 @@ export function parallelReport(input,pair,outcome) {
   const tasks = Object.fromEntries(input.plan.tasks.map(({id,criterion,files},i)=>[id,{
     criterionDigest:digest(criterion),files,patchDigest:pair.lanes[i].patchDigest
   }]));
-  return JSON.stringify({version:2,mode:'parallel',id:input.plan.id,planDigest:input.planDigest,tasks,
+  return JSON.stringify({version:2,...(input.plan.checks ? {version:3,checks:input.plan.checks} : {}),mode:'parallel',id:input.plan.id,planDigest:input.planDigest,tasks,
     integrated:{revision,tests,finalTests,verdict,evidenceDigest}},null,2)+'\n';
 }
 
@@ -105,7 +106,9 @@ export function readParallelOutcome(root,input) {
   const intent = start?.value, pair = settled?.value, outcome = end?.value;
   const taskIds = input.plan.tasks.map(task=>task.id);
   const baseline = intent?.baseline;
-  requireState(exactKeys(intent,'version','mode','id','taskIds','run','planDigest','baseline') && intent.version===2 &&
+  const checks = input.plan.checks;
+  requireState(exactKeys(intent,'version','mode','id','taskIds','run','planDigest','baseline',...(checks ? ['contract'] : [])) &&
+    (checks ? intent.version===3 && validContract(intent.contract,checks) : intent.version===2) &&
     intent.mode==='parallel' && intent.id===input.plan.id && intent.planDigest===input.planDigest && nativeRunId(intent.run) &&
     taskIds.length===2 && input.plan.tasks.every(task=>task.dependsOn.length===0) &&
     JSON.stringify(intent.taskIds)===JSON.stringify(taskIds) &&
@@ -126,7 +129,7 @@ export function readParallelOutcome(root,input) {
   requireState(outcome?.previous===previous && hexDigest(outcome.revision));
   if (outcome.phase==='approved') {
     requireState(exactKeys(outcome,'previous','phase','revision','tests','finalTests','reviewer','binding','verdict','reportDigest') &&
-      pair?.ready && outcome.revision!==baseline.revision && passes(outcome.tests) && passes(outcome.finalTests) &&
+      pair?.ready && outcome.revision!==baseline.revision && passes(outcome.tests,intent.contract) && passes(outcome.finalTests,intent.contract) &&
       nativeRunId(outcome.reviewer) && outcome.reviewer!==intent.run && !pair.lanes.some(lane=>lane.runId===outcome.reviewer) &&
       outcome.binding===reviewBinding(previous,outcome.revision,outcome.tests) && outcome.verdict==='approve' && hexDigest(outcome.reportDigest));
   } else {

@@ -1,6 +1,7 @@
 // Project-wide read-only audit and separately authorized, single-use revisions.
 import {join} from 'node:path';
 import {parseUniqueJson} from '../lib/json.mjs';
+import {managedChecks} from './managed-checks.mjs';
 import {CheckInterruptedError,digest,ignoredPaths,maxReviewBytes} from './gates.mjs';
 import {ChildNotDispatchedError,UncertainChildEvidenceError,childSpec,dispatchImplementationChild,
   implementationAttempt,implementationJournal,implementationJournalPath,readWorkflowEvidence} from './implementation.mjs';
@@ -192,7 +193,7 @@ export async function revise(options) {
   };
   const save = (phase,fields) => journalAction(()=>log.save(phase,fields));
   try {
-    const common = auditOptions(options,'report','id','selection');
+    const common = auditOptions(options,'report','id','selection','checks');
     const {cwd,agentDir,assertSession,confirm,launch,signal} = common;
     const {report,id,selection} = options;
     const provenance = issuedReports.get(report);
@@ -213,17 +214,20 @@ export async function revise(options) {
       return now;
     };
     const initial = observeClean();
-    const answer = await auditConsent(confirm,{cwd,revision:base.revision,id,selection,findings,files,taskId,maxReviewBytes,maxCorrections});
+    const gate = managedChecks(cwd,options.checks);
+    const answer = await auditConsent(confirm,{cwd,revision:base.revision,id,selection,findings,files,taskId,maxReviewBytes,maxCorrections,...gate.facts});
+    gate.assertCurrent();
     observeClean();
     if (!confirmed(answer)) return {phase:'cancelled'};
     const claim = workspace.take();
     observeClean();
     const material = {id,selection,findings,files};
     const {head,index,revision} = base;
-    log = journalAction(()=>implementationJournal(cwd,agentDir,taskId,JSON.stringify({base,material}),{head,index,revision},claim));
+    log = journalAction(()=>implementationJournal(cwd,agentDir,taskId,JSON.stringify({base,material}),{head,index,revision,...gate.record},claim));
     const allowed = new Set(files);
     function stable(expected,review=true,nonempty=expected!==base.revision) {
       currentReport();
+      gate.assertCurrent();
       journalAction(log.verify);
       const now = workspace.observe({...base,revision:expected,changes:undefined},{review});
       checkOwned(cwd,scope,now,'scope_changed');
@@ -261,7 +265,7 @@ export async function revise(options) {
       stable(log.state.revision);
       save('worker',{attempt:next,tests:null,verdict:null,finalTests:null});
       attempt = next;
-      const outcome = await implementationAttempt({cwd,signal,attempt,stable,save,run,brief,feedback,
+      const outcome = await implementationAttempt({gate,signal,attempt,stable,save,run,brief,feedback,
         reviewBrief:brief+'\nUse read-only tools. Do not run tests, edit, delegate or contact the supervisor. Reject unrelated changes.',
         bindReview: evidence => reviewBinding = binding('revise-review',claim.token,cwd,base,material,attempt,evidence)});
       if (outcome.reason==='worker_not_completed') stable(undefined,true,false);

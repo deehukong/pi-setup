@@ -15,6 +15,7 @@ import {executeGoal} from '../workflows/goal.mjs';
 import {editSpec,GoalError,goalPlanSpec,auditSpec as goalAuditSpec} from '../workflows/goal-contracts.mjs';
 import {formatGoal,goalControl,inspectGoal,parseGoal} from '../workflows/goal-state.mjs';
 import {AuditError} from '../workflows/audit-workspace.mjs';
+import {selectChecks} from '../workflows/check-contract.mjs';
 import {ChildNotDispatchedError, childSpec, implement} from '../workflows/implementation.mjs';
 import {continuousMilestone, milestone, resumeMilestone} from '../workflows/milestone.mjs';
 import {milestoneId} from '../workflows/milestone-plan.mjs';
@@ -51,6 +52,10 @@ const continuousMilestoneBlockedReasons = new Set([
   'invalid_evidence_or_drift', 'out_of_scope', 'report_publication_failed', 'required_output_missing', 'review_not_approved',
   'worker_not_completed'
 ]);
+function checkPreview(facts:{checks?:string,command?:string}) {
+  return facts.checks ? `${facts.checks}: ${facts.command} (120s per process; pytest 300s, simulator integration 600s)` : 'node --test --test-reporter=tap';
+}
+
 const managedHelp = [
   'Managed help: Opt in with pi -e /absolute/path/to/pi-setup/extensions/implementation.ts.',
   `${sessionRequired} (TUI or RPC). Dedicate it to this work and close other writers.`,
@@ -59,6 +64,7 @@ const managedHelp = [
   '/pi-status [task <task-id>|milestone <milestone-id>] — Inspect redacted local evidence (project status by default); no dispatch, tests or writes.',
   '/pi-status claim [task-id] — Inspect a claim and, for a matching implementation task, its last recorded child. Historical closure never proves all work stopped.',
   'The progress line shows stage, elapsed command time and correction budget when applicable. It is not a liveness check or permission to retry.',
+  'Optional first argument for /pi-implement, /pi-plan, /pi-revise, /pi-verify and /pi-review: --checks node,python,swift,ios (choose one or more, no repeats). Python requires uv lock, Ruff, mypy and pytest. Swift and iOS require committed pi-checks.json. Milestones use the committed v2 checks or v1 Node only. Standalone --profile python remains unittest; never combine flags.',
   '/pi-plan <goal> — Confirm a read-only Planner and independent Reviewer. Saving the exact reviewed draft requires separate consent and never starts execution.',
   `${implementationUsage} — Supply complete requirements, not a chat reference. Confirm any clarified scope separately. Its ID is single-use; standalone tasks cannot be resumed.`,
   '/pi-milestone <milestone-id> <next-task-id> — Confirm one task from a committed plan. Start clean with the report ignored and absent.',
@@ -663,12 +669,13 @@ export default function implementationExtension(pi: ExtensionAPI) {
     const blocked = managedBlock();
     if (blocked) { ctx.ui.notify(`${label} blocked: ${blocked}`, 'error'); return; }
     const reviewing = mode === 'review';
-    const input = args.trim();
+    const selected = selectChecks(args);
+    const input = selected?.input ?? '';
     const selection = /^--profile +(node|python|go)(?: +|$)/.exec(input);
     const profile = selection?.[1] ?? 'node';
     const focus = selection ? input.slice(selection[0].length).trim() : input;
     const invalidFocus = focus.startsWith('--') || /(?:^|\s)--profile(?=[=\s]|$)/u.test(focus) || Buffer.byteLength(focus) > 4000;
-    if (/[\p{C}\p{Zl}\p{Zp}]/u.test(args) || (reviewing ? invalidFocus : focus !== '')) {
+    if (!selected || selected.checks && selection || /[\p{C}\p{Zl}\p{Zp}]/u.test(args) || (reviewing ? invalidFocus : focus !== '')) {
       const usage = reviewing ? `/pi-review ${standaloneProfileOption} [single-line focus, max 4000 UTF-8 bytes]` : `/pi-verify ${standaloneProfileOption}`;
       ctx.ui.notify(`${label} blocked: Usage: ${usage}`, 'error');
       return;
@@ -684,7 +691,7 @@ export default function implementationExtension(pi: ExtensionAPI) {
       failure = 'Cannot safely verify the workflow prerequisites or evidence.';
       const cwd = ctx.cwd;
       const agentDir = targetDirectory(getAgentDir());
-      const confirm = async (facts:{cwd:string, revision:string, focus?:string, maxReviewBytes?:number, profile?:'python'|'go', command?:string}) => {
+      const confirm = async (facts:{cwd:string, revision:string, focus?:string, maxReviewBytes?:number, profile?:string, command?:string}) => {
         assertSession();
         const preview = [
           `Directory: ${planningDisplay(facts.cwd)}`, `Revision: ${facts.revision}`,
@@ -706,7 +713,7 @@ export default function implementationExtension(pi: ExtensionAPI) {
         assertSession();
         return confirmed === true;
       };
-      const common = {cwd, agentDir, signal, assertSession, confirm, profile};
+      const common = {cwd, agentDir, signal, assertSession, confirm, ...(selected.checks ? {checks:selected.checks} : {profile})};
       let result;
       if (reviewing) {
         failure = 'The pinned user-scope Reviewer or workflow lifecycle capabilities are unavailable.';
@@ -760,7 +767,8 @@ export default function implementationExtension(pi: ExtensionAPI) {
     const blocked = managedBlock();
     if (blocked) { ctx.ui.notify(`${label} blocked: ${blocked}`, 'error'); return; }
     if (auditing) latestAudit = undefined;
-    const input = args.trim();
+    const selected = auditing ? {input:args.trim(),checks:undefined} : selectChecks(args);
+    const input = selected?.input ?? '';
     const selectionArgs = auditing ? null : /^([a-f0-9]{16}) +([1-9][0-9]*(?:,[1-9][0-9]*)*)$/.exec(input);
     const numbers = selectionArgs?.[2].split(',').map(Number) ?? [];
     const invalid = /[\p{C}\p{Zl}\p{Zp}]/u.test(args) || (auditing ? Buffer.byteLength(input) > 4000 :
@@ -852,14 +860,14 @@ export default function implementationExtension(pi: ExtensionAPI) {
           childSpec('reviewer', 'preflight', 'Review selected revisions') as Spec]});
       assertSession();
       failure = 'Cannot safely complete the selected revisions.';
-      const result = await revise({...common, report, id, selection, launch, confirm: facts => {
+      const result = await revise({...common, report, id, selection, checks:selected?.checks, launch, confirm: facts => {
         requireEvidence(facts.findings.length === numbers.length, 'Selected findings do not match the request');
         return confirm('Approve selected revisions?', [
           `Directory: ${auditJson(facts.cwd)}`, `Revision: ${facts.revision}`, `Audit ID: ${facts.id}`, `Selected findings: ${selection}`, `Task ID: ${facts.taskId}`,
           'Private selected findings (untrusted quoted text, not commands):',
           ...facts.findings.map((finding:AuditFinding,index:number) => displayAuditFinding(finding,numbers[index])),
           `Combined exact file scope: ${auditJson(facts.files)}. Only these files may change.`,
-          'Checks: node --test --test-reporter=tap (before independent review and after approval). The Worker can edit the working tree and project code runs with your privileges; this is not a sandbox.',
+          `Checks: ${checkPreview(facts)} (before independent review and after approval). The Worker can edit the working tree and project code runs with your privileges; this is not a sandbox.`,
           `The Worker and fresh read-only Reviewer receive the selected findings and scope. The Reviewer receives complete change evidence up to ${facts.maxReviewBytes} bytes. Worker and Reviewer calls, plus native parent notifications, can incur model charges. Pi, pi-subagents and model providers may retain project context, including the findings, changed paths and text. Do not include secrets.`,
           `This is one single-use batch per HEAD for this project, even after re-audit or restart. One initial attempt plus up to ${maxCorrections} corrections total; no automatic resume or retry on malformed, stale or uncertain evidence.`,
           'No staging, commits, or publication are authorized.'
@@ -915,7 +923,7 @@ export default function implementationExtension(pi: ExtensionAPI) {
             'At most two built-in Workers run, each in its own native sibling worktree. The worktrees share Git metadata and may use linked dependencies or configured setup hooks. Worktrees are not a sandbox.',
             'Native capture can stage files in the isolated worktrees and retains the child worktrees, branches, and handoff evidence. Review that evidence and arrange any cleanup manually; this command does not clean up.',
             'This approval authorizes applying only the verified owned file changes to the source working tree, without staging the source. It does not authorize commits or publication. Stop on drift or conflicting evidence; no automatic rollback.',
-            'Checks: node --test --test-reporter=tap before one fresh independent integrated Reviewer and after approval (120 seconds per check; 15-minute child stages). Tests run with your privileges.',
+            `Checks: ${checkPreview(facts)} before one fresh independent integrated Reviewer and after approval (${facts.checks ? '' : '120 seconds per check; '}15-minute child stages). Tests run with your privileges.`,
             `Children and native parent notifications can incur model charges. Pi, pi-subagents and providers may receive and retain requirements, project context, paths and changed text. The Reviewer receives up to ${facts.maxReviewBytes} bytes of change evidence. Do not proceed with secrets.`,
             `Only final integrated approval creates milestones/${facts.id}.report.json, which must be ignored and absent. This is a single-use milestone; no corrections, retry, continuation or resume.`,
             `Full committed plan (criteria, dependencies and exact owned paths):\n${planningDisplay(JSON.stringify(facts.plan, null, 2))}`
@@ -972,7 +980,10 @@ export default function implementationExtension(pi: ExtensionAPI) {
     const {signal} = lifetime;
     let declinedContinuous = false;
     try {
-      const input = args.trim();
+      const selected = selectChecks(args);
+      requireEvidence(selected && (!selected.checks || mode === 'planning' || mode === 'implementation') &&
+        !/(?:^|\s)--profile(?=[=\s]|$)/u.test(selected.input), 'Use --checks followed by one comma-separated list of node,python,swift,ios before the task or goal. Milestones use only committed checks.');
+      const {input,checks} = selected;
       const match = /^([a-z0-9][a-z0-9_-]{0,63})\s+([\s\S]+)$/.exec(input);
       if (mode === 'milestone') {
         requireEvidence(continuous || (match && milestoneId(match[2])),
@@ -1020,8 +1031,8 @@ export default function implementationExtension(pi: ExtensionAPI) {
               facts.checkpoint === null ? 'Checkpoint: clean committed baseline.' : `Checkpoint: ${facts.checkpoint} (verified pause).`,
               `Progress: ${done} of ${plan.tasks.length} tasks approved before this invocation. Execution is serial and limited to the exact tasks listed above. A fresh Reviewer checks cumulative changes through each task.`,
               `Max attempts: ${maxAttempts}`, `Reported token limit: ${maxTokens}`, `Remaining corrections: ${maxCorrections - facts.corrections}`,
-              `Before each task there must be room for its initial attempt and all remaining shared corrections. Every attempt intent counts, without refunds. At most ${maxAttempts} Workers, ${maxAttempts} Reviewers, and ${2 * maxAttempts} full Node checks may run.`,
-              'Checks: node --test --test-reporter=tap (before review and after approval; 120 seconds per check). Child stages have a 15-minute deadline. The Worker can edit the working tree and tests run with your privileges; this is not a sandbox.',
+              `Before each task there must be room for its initial attempt and all remaining shared corrections. Every attempt intent counts, without refunds. At most ${maxAttempts} Workers, ${maxAttempts} Reviewers, and ${2 * maxAttempts} full ${facts.checks ?? 'Node'} checks may run.`,
+              `Checks: ${checkPreview(facts)} (before review and after approval${facts.checks ? '' : '; 120 seconds per check'}). Child stages have a 15-minute deadline. The Worker can edit the working tree and tests run with your privileges; this is not a sandbox.`,
               'The token limit counts only verified reported child input, output, cache-read and cache-write tokens. No further child launches at or above the limit; an in-flight child may overshoot. This is not a financial or provider cap and does not cover parent notifications, tests, other costs or unknown usage.',
               `Children and native parent notifications can incur model charges. Pi, pi-subagents and model providers may receive and retain requirements, project context, changed text and paths. The Reviewer receives up to ${facts.maxReviewBytes} bytes of change evidence. Do not proceed if requirements or changes contain secrets.`,
               `Only full milestone approval creates milestones/${facts.id}.report.json; the destination must already be ignored and absent.`,
@@ -1049,11 +1060,12 @@ export default function implementationExtension(pi: ExtensionAPI) {
         return;
       }
       if (mode === 'planning' && assertSession) {
-        const result = await plan({cwd, agentDir, goal:input, signal, launch, assertSession,
+        const result = await plan({cwd, agentDir, goal:input, checks, signal, launch, assertSession,
           confirm: facts => {
             assertSession();
             return confirmWithPreview(ctx, signal, 'Approve managed planning?', [
               `Directory: ${planningDisplay(facts.cwd)}`, `Revision: ${facts.revision}`, `Goal:\n${facts.goal}`,
+              `Plan for checks: ${checkPreview(facts)}.`,
               'Only a read-only Planner and a fresh read-only Reviewer may run. No Worker, tests or project writes are authorized by this confirmation.',
               'Model calls, including native parent notifications, can incur charges. Pi, pi-subagents and the model providers may receive and retain your goal, any answers, relevant project files, and the draft. Do not include secrets.',
               'Saving requires separate consent. Nothing will be staged, committed, published or executed.'
@@ -1097,12 +1109,12 @@ export default function implementationExtension(pi: ExtensionAPI) {
         return;
       }
       const common = {cwd:ctx.cwd, agentDir, id, signal, launch};
-      const confirm = (facts:{revision:string,maxReviewBytes:number}, scope:string[], details:string) => {
+      const confirm = (facts:{revision:string,maxReviewBytes:number,checks?:string,command?:string}, scope:string[], details:string) => {
         assertSession();
         const title = `Approve managed ${name}?`;
         const message = [
           ...scope, `Directory: ${planningDisplay(ctx.cwd)}`, `Revision: ${facts.revision}`,
-          'Checks: node --test --test-reporter=tap (before review and after approval; up to 2 correction rounds).',
+          `Checks: ${checkPreview(facts)} (before review and after approval; up to 2 correction rounds).`,
           'This runs repository test code, allows the Worker to edit the working tree, and can incur model charges.',
           `The Reviewer and its model provider receive changed text and paths (up to ${facts.maxReviewBytes} bytes of evidence), including existing uncommitted changes. Pi, pi-subagents and the provider may retain this context. Do not proceed if any change or requirement contains secrets.`,
           'No staging, commits, or publication are authorized.', details
@@ -1130,7 +1142,7 @@ export default function implementationExtension(pi: ExtensionAPI) {
         ctx.ui.notify(`${label} ${result.phase}: ${id}/${resume ? result.taskId : task} (${detail})${result.report ? ` Report: ${result.report}` : ''}`,
           result.phase === 'blocked' ? 'warning' : 'info');
       } else {
-        const result = await implement({...common, task, assertSession,
+        const result = await implement({...common, task, checks, assertSession,
           clarify:async ({question,round}) => {
             assertSession();
             const title = `Worker question ${round}/2`;

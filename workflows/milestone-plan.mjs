@@ -5,6 +5,7 @@ import {DuplicateJsonMemberError,parseUniqueJson} from '../lib/json.mjs';
 import {readLocal} from '../lib/transactions.mjs';
 import {digest} from './gates.mjs';
 import {exactKeys} from './milestone-state.mjs';
+import {nativeFile,validChecks} from './check-contract.mjs';
 
 export const milestoneId = value => typeof value==='string' && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(value);
 const fold = text => text.normalize('NFC').toLowerCase();
@@ -13,8 +14,11 @@ export class AdmissionError extends Error {}
 export function admit(ok,message) { if (!ok) throw new AdmissionError(message); }
 
 function validatePlan(plan,id) {
-  admit(exactKeys(plan,'version','id','tasks') && plan.version===1 && plan.id===id &&
+  const schema = plan?.version===1 ? exactKeys(plan,'version','id','tasks') :
+    plan?.version===2 && exactKeys(plan,'version','id','checks','tasks') && validChecks(plan.checks) && plan.checks!=='node';
+  admit(schema && plan.id===id &&
     Array.isArray(plan.tasks) && plan.tasks.length>0 && plan.tasks.length<=32,'Invalid milestone plan');
+  const native = plan.checks?.split(',').some(name=>name==='swift' || name==='ios');
   const earlier = new Set();
   const paths = new Map();
   let files = 0;
@@ -30,6 +34,7 @@ function validatePlan(plan,id) {
       const parts = file.split('/');
       admit(parts.every(part=>/^[A-Za-z0-9._-]+$/.test(part) && !part.endsWith('.') &&
         !['.git','.pi'].includes(fold(part))) && fold(parts[0])!=='milestones','Invalid owned path');
+      admit(!native || fold(parts[0])!==nativeFile,'Native verification configuration is not a task output');
       addOwnedPath(parts,paths);
     }
   }
@@ -111,8 +116,8 @@ export function loadPlan(cwd,id) {
 }
 
 export function canonicalDraft(text) {
-  const {plan:{version,id,tasks}} = readPlan(text);
-  const canonical = JSON.stringify({version,id,tasks:tasks.map(({id,criterion,dependsOn,files})=>
+  const {plan:{version,id,checks,tasks}} = readPlan(text);
+  const canonical = JSON.stringify({version,id,checks,tasks:tasks.map(({id,criterion,dependsOn,files})=>
     ({id,criterion,dependsOn,files}))},null,2)+'\n';
   return {...readPlan(canonical,id),text:canonical};
 }

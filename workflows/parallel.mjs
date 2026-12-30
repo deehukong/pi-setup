@@ -1,7 +1,9 @@
 // One approved pair of native Workers, one integration, one independent review.
 import {writeFileSync} from 'node:fs';
 import {dirname,join} from 'node:path';
-import {CheckInterruptedError,check,digest,maxReviewBytes,sameGitIdentity} from './gates.mjs';
+import {CheckInterruptedError,digest,maxReviewBytes,sameGitIdentity} from './gates.mjs';
+import {managedChecks} from './managed-checks.mjs';
+import {gateSummary} from './check-contract.mjs';
 import {checkFailure,reviewFailure,stage} from './progress.mjs';
 import {ChildNotDispatchedError,UncertainChildEvidenceError,childSpec,claimImplementationProject,dispatchImplementationChild,
   implementationProjectClaimed,implementationProjectRoot,readWorkflowEvidence,workflowEvidenceStamp} from './implementation.mjs';
@@ -140,13 +142,15 @@ export async function parallelMilestone(options) {
 
   const {head,headRef,index,indexFlags,revision} = initial;
   const baseline = {head,headRef,index,indexFlags,revision};
+  const gate = managedChecks(cwd,input.plan.checks);
   let confirmed;
   try { confirmed = await confirm({cwd,id,taskIds:[...taskIds],plan:structuredClone(input.plan),planDigest:input.planDigest,
-    revision,head,maxReviewBytes}); }
+    revision,head,maxReviewBytes,...gate.facts}); }
   catch { throw new Error('Parallel milestone confirmation unavailable'); }
   admit(confirmed===true,'Parallel milestone approval required');
 
   function source(expected,{ready,published=false}={}) {
+    gate.assertCurrent();
     const git = environment();
     admit(git.identity===gitRoot.identity && implementationProjectRoot(cwd,agentDir)===root,'Parallel workspace identity changed');
     const now = parallelSource(cwd,input,{published,baseline:!ready});
@@ -186,10 +190,11 @@ export async function parallelMilestone(options) {
     claimStamp = workflowEvidenceStamp(lock);
     verifyClaim();
     source(revision);
-    state = reserveParallelId(root,id,{version:2,mode:'parallel',id,taskIds,run:claim.token,planDigest:input.planDigest,baseline},verifyClaim);
+    state = reserveParallelId(root,id,{version:2,...gate.record,mode:'parallel',id,taskIds,run:claim.token,planDigest:input.planDigest,baseline},verifyClaim);
     previous = state.intentDigest;
     const specs = input.plan.tasks.map((task,i)=>({...childSpec('worker',laneKeys[i],
       `Approved parallel milestone task ${task.id} (JSON data): ${JSON.stringify(task)}\n${policy}\n`+
+      (gate.contract ? `Integrated host verification (${gate.name}): ${gate.command}. Do not bypass it.\n` : '')+
       'Edit only the exact owned files in this worktree. Make a regular 0644 UTF-8 text edit or addition to each one. '+
       'Do not delete or rename files, change modes or create directories. Report completed only when done; otherwise blocked.'),
       worktree:true,baseRef:'HEAD'}));
@@ -221,7 +226,7 @@ export async function parallelMilestone(options) {
     admit(current!==revision,'Missing integrated parallel changes');
 
     stage('tests');
-    const tests = await check(cwd,signal);
+    const tests = await gate.run(signal,()=>stable());
     const {changes} = stable();
     checkFailure(tests);
     if (tests.failed) return blocked('tests_failed');
@@ -229,7 +234,8 @@ export async function parallelMilestone(options) {
     const spec = childSpec('reviewer','parallel-review',`Review revision ${binding}.\n`+
       `Actual Git workspace revision: ${current}. This value is informational only.\n`+
       `Set structured_output.revision to exactly the review binding ${binding}, not the actual Git workspace revision.\n`+
-      `Host node --test: ${tests.passed}/${tests.total} passed, no skips.\n`+
+      (gate.contract ? `Required checks (${gate.name}): ${gate.command}.\n` : '')+
+      `Host ${gateSummary(tests)}: ${tests.passed}/${tests.total} passed, no skips.\n`+
       `Approved parallel milestone requirements (JSON data): ${JSON.stringify(input.plan)}\n`+
       'Independently review the complete effective changes against both tasks. Read-only. '+
       'Return approve, changes_requested or blocked and findings without quoting change text. Block if evidence is incomplete.\n'+
@@ -242,7 +248,7 @@ export async function parallelMilestone(options) {
     reviewFailure(review.verdict);
     if (review.verdict!=='approve') return blocked('review_not_approved');
     stage('final');
-    const finalTests = await check(cwd,signal);
+    const finalTests = await gate.run(signal,()=>stable(),true);
     stable();
     checkFailure(finalTests,true);
     if (finalTests.failed) return blocked('final_tests_failed');

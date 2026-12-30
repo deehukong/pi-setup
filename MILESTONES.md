@@ -155,6 +155,12 @@ The [M16 hosted run](https://github.com/deehukong/pi-setup/actions/runs/52412783
 - [x] Exercise dynamic replanning, milestone transitions, evidence-based completion, pause/restart, uncertain execution and false completion in disposable projects.
 - [x] Demonstrate the [native goal scenario](docs/goal.md) with an isolated loopback provider; no paid or production run.
 
+## M19 follow-up — Multi-language managed development workflows
+
+- [x] Retain the Node gate and support explicit Python, Swift, iOS and mixed checks, including in planning and managed implementation.
+- [x] Verify selection-bound receipts, review, shared corrections, progress and task-boundary recovery without migrating legacy approvals.
+- [x] Exercise real tools and disposable simulator integration through the opt-in adapter. See [M19 verification and limits](docs/m19-verification.md).
+
 No further milestones, automatic updates, release tags or deployment steps are implied.
 
 ## Evidence for each milestone
