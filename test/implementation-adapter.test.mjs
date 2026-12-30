@@ -144,6 +144,7 @@ test('correlateWorkflow requires an exact run, receipt and resource', () => {
   for (const corrupt of [
     facts => { facts.targeted.data.details.runId = randomUUID(); },
     facts => { facts.completion.workflowReceipt.path += '.foreign'; },
+    facts => { facts.completion.asyncDir = '/foreign'; },
     facts => { facts.receipt.entries['reviewer-1'].latestRunId = randomUUID(); },
     facts => { facts.launch.data.details.workflow.resource = {...facts.receipt.resource, id:randomUUID()}; }
   ]) {
@@ -158,6 +159,11 @@ test('verifiedChild rejects reuse, model substitution, contract drift and unprov
   assert.equal(verifiedChild(facts), facts.status.workflow.value);
   for (const [corrupt, error] of [
     [data => { data.status.workflow.trace[1].reused = true; }, /reused workflow child/],
+    [data => { data.completion.workflow.value = {asyncDir:'/foreign'}; }, /reused workflow child/],
+    [data => {
+      const other = join('/another-root',data.child.runId);
+      data.status.workflow.value.asyncDir = data.completion.results[0].asyncDir = other;
+    }, /reused workflow child/],
     [data => { data.child.steps[0].resolvedModel = {provider:'fixture', model:'fallback'}; }, /child contract/],
     [data => { data.child.launchContractDigest = 'b'.repeat(64); }, /child contract/],
     [data => { data.proof.state = 'unknown'; }, /process-terminal proof/],

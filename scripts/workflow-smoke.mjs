@@ -7,6 +7,7 @@ import {constants, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, rea
 import {tmpdir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {onPath} from '../lib/runtime.mjs';
+import {dependenciesFile,managedExtension as extension} from '../config/paths.mjs';
 import {startMockProvider, syntheticSettingsMarker} from './fixtures/workflow-smoke/mock-provider.mjs';
 import {runManagedRpc} from './fixtures/workflow-smoke/managed-rpc.mjs';
 import {prepareMilestone, verifyMilestone} from './fixtures/workflow-smoke/milestone-check.mjs';
@@ -22,7 +23,7 @@ import {parallelChecks} from './fixtures/workflow-smoke/parallel-check.mjs';
 import {goalChecks} from './fixtures/workflow-smoke/goal-check.mjs';
 import {digest} from '../workflows/gates.mjs';
 
-const pins = JSON.parse(readFileSync(new URL('../config/dependencies.json', import.meta.url)));
+const pins = JSON.parse(readFileSync(dependenciesFile));
 const fixture = join(import.meta.dirname, 'fixtures/workflow-smoke');
 const [cache, mode, ...extra] = process.argv.slice(2);
 assert(cache && existsSync(join(cache, '_cacache')) && !extra.length && [undefined, '--clarification', '--managed', '--milestone', '--plan', '--standalone', '--audit', '--profiles', '--continuous', '--parallel', '--goal', '--languages'].includes(mode),
@@ -38,7 +39,6 @@ const planning = mode === '--plan';
 const milestone = mode === '--milestone' || planning;
 const clarification = mode === '--clarification';
 const managed = clarification || mode === '--managed' || milestone || standalone || auditing || profiles || continuous || parallel || goal || languages;
-const extension = resolve(import.meta.dirname, '../extensions/implementation.ts');
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'workflow smoke ')));
 let provider;
 try {
@@ -68,6 +68,12 @@ try {
     npm_config_globalconfig:join(root, 'npmrc'), WORKFLOW_SMOKE_REPORT:reportFile,
     WORKFLOW_SMOKE_TEST_LOG:join(root, 'test.log')
   };
+  // Exercise a real native Worker, Reviewer and historical claim inspection
+  // through a TMPDIR prefix alias (as on macOS), even on Linux CI.
+  if (clarification || parallel) {
+    env.TMPDIR = join(root,'reported tmp');
+    symlinkSync(scratch,env.TMPDIR,'dir');
+  }
   const run = (file, args, cwd) => {
     const result = spawnSync(file, args, {cwd, env, timeout:90000, encoding:'utf8'});
     assert.equal(result.status, 0, result.error?.message ?? result.stdout + result.stderr);
@@ -98,7 +104,7 @@ try {
     mkdirSync(join(npmRoot, 'scripts/fixtures/workflow-smoke'), {recursive:true});
     copyFileSync(join(fixture, 'contract-extension.ts'), contractExtension);
     copyFileSync(join(fixture, 'finite-check.mjs'), join(project, 'finite-check.mjs'));
-    for (const file of ['extensions/workflow-rpc.mjs', 'lib/json.mjs']) {
+    for (const file of ['extensions/workflow-rpc.mjs', 'lib/json.mjs', 'config/paths.mjs']) {
       const target = join(npmRoot, file);
       mkdirSync(dirname(target), {recursive:true});
       copyFileSync(resolve(import.meta.dirname, '..', file), target);

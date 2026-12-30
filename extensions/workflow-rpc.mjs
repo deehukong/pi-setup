@@ -1,7 +1,8 @@
 import {randomUUID} from 'node:crypto';
 import {closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {isAbsolute, join, sep} from 'node:path';
+import {dirname, isAbsolute, join, resolve, sep} from 'node:path';
+import {nativeRunsRoot} from '../config/paths.mjs';
 import {isDeepStrictEqual as equal} from 'node:util';
 import {parseUniqueJson} from '../lib/json.mjs';
 
@@ -37,15 +38,48 @@ export function workflowRpc(pi, method, params = {}, {signal, requestId = random
 
 export const isRunId = value => typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value);
 
-// Read only the documented run artifacts, under the system temp root. Reject
-// redirected directories or files rather than following an artifact pointer.
-export function readWorkflowArtifact(dir, id, file) {
+export class WorkflowLocationError extends Error {
+  constructor() { super('Unsafe or changed native evidence path. Check the temporary directory and native run layout.'); }
+}
+
+// Pin the trusted OS prefix before dispatch. Do not prevent Pi from loading
+// (including its inspection commands) if the environment is unsupported.
+function tempIdentity() {
+  try {
+    const reported = tmpdir();
+    const physical = realpathSync.native(reported);
+    const info = lstatSync(physical,{bigint:true});
+    if (reported === resolve(reported) && physical !== sep && info.isDirectory()) {
+      return Object.freeze({reported,physical,dev:info.dev,ino:info.ino});
+    }
+  } catch { /* Missing or inaccessible root. */ }
+}
+const initialTemp = tempIdentity();
+
+export function requireStableTemp() {
+  if (!initialTemp || !equal(initialTemp,tempIdentity())) throw new WorkflowLocationError();
+  return initialTemp;
+}
+
+// Only translate the OS prefix of an exact native default path. Never
+// canonicalize an arbitrary receipt path into an acceptable one. Canonical
+// paths under the physical temp root retain their prior contract.
+export function workflowArtifactDirectory(dir,id) {
   requireEvidence(isRunId(id) && typeof dir === 'string' && isAbsolute(dir), 'Invalid workflow artifact identity');
-  const path = realpathSync.native(dir);
-  requireEvidence(path === dir && path.startsWith(realpathSync.native(tmpdir()) + sep) && path.endsWith(sep + id),
-    'Unexpected workflow artifact location');
+  const {reported,physical} = requireStableTemp();
+  const expected = dir === join(nativeRunsRoot(reported),id) ? join(nativeRunsRoot(physical),id) : dir;
+  try {
+    if (expected.startsWith(physical + sep) && expected.endsWith(sep + id) &&
+        realpathSync.native(dir) === expected && realpathSync.native(expected) === expected) return expected;
+  } catch { /* Do not surface a private path. */ }
+  throw new WorkflowLocationError();
+}
+
+export function readWorkflowArtifact(dir, id, file) {
+  const path = workflowArtifactDirectory(dir,id);
   requireEvidence(['status.json', 'workflow-receipt.json', 'process-terminal.json'].includes(file), 'Unknown workflow artifact');
   const bytes = readStableWorkflowBytes(join(path, file), 16 * 1024 * 1024);
+  workflowArtifactDirectory(dir,id);
   try { return parseUniqueJson(new TextDecoder('utf-8', {fatal:true, ignoreBOM:true}).decode(bytes)); }
   catch { throw new Error('Invalid workflow artifact JSON'); }
 }
@@ -79,6 +113,7 @@ export function correlateWorkflow({launch, completion, targeted, status, receipt
     toolCallId === `rpc-spawn-${launch.requestId}` && [completion.toolCallId, status.toolCallId, details?.toolCallId,
       receipt.workflowChildren?.parentToolCallId].every(id => id === toolCallId), 'Uncorrelated workflow run');
   requireEvidence(status.cwd === cwd && status.sessionId === sessionFile && completion.sessionId === sessionFile &&
+    (completion.asyncDir === undefined || completion.asyncDir === asyncDir) &&
     [completion.workflowReceipt?.path, status.workflowReceiptPath, details.workflowReceiptPath].every(path => path === receiptPath),
     'Uncorrelated workflow receipt location');
   requireEvidence(receipt.version === 1 && equal(completion.workflowReceipt.receipt, receipt) &&
@@ -167,7 +202,9 @@ export function verifiedChild({status, completion, receipt, proof, child, childP
   const [result] = completion.results ?? [];
   requireEvidence(Array.isArray(completion.results) && completion.results.length === 1 && result?.agent === spec.agent &&
     result.runId === runId && result.workflowKey === spec.key && result.status === 'completed' && result.success === true &&
-    value.asyncDir === result.asyncDir, 'Uncorrelated or reused workflow child');
+    (completion.workflow?.value?.asyncDir === undefined || completion.workflow.value.asyncDir === value.asyncDir) &&
+    value.asyncDir === result.asyncDir && value.asyncDir === join(dirname(dirname(status.workflowReceiptPath)), runId),
+    'Uncorrelated or reused workflow child');
   requireEvidence(equal(value.structuredOutput, result.structuredOutput) &&
     /^[0-9a-f]{64}$/.test(launchContractDigest) && child.launchContractDigest === launchContractDigest &&
     childStep.launchContractDigest === launchContractDigest && equal(childStep.resolvedModel, model),

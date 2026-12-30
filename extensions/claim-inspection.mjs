@@ -1,15 +1,14 @@
 // A claim is never a process handle. Inspect only an explicitly named task
 // matching its token. Do not enumerate private state or invoke native status
 // (which can itself write recovery artifacts on the pinned version).
-import {realpathSync} from 'node:fs';
-import {tmpdir} from 'node:os';
+import {nativeRunsRoot} from '../config/paths.mjs';
 import {isAbsolute,join} from 'node:path';
 import {isDeepStrictEqual as equal} from 'node:util';
 import {implementationJournalPath,implementationProjectClaimed,implementationProjectRoot,readWorkflowEvidence,
   requireWorkflowGitRoot,workflowEvidenceStamp} from '../workflows/implementation.mjs';
 import {milestoneId} from '../workflows/milestone-plan.mjs';
 import {readTaskRecord} from '../workflows/status.mjs';
-import {correlateRecordedChild,isRunId,readWorkflowArtifact,requireChildClosure} from './workflow-rpc.mjs';
+import {correlateRecordedChild,isRunId,readWorkflowArtifact,requireChildClosure,requireStableTemp,workflowArtifactDirectory} from './workflow-rpc.mjs';
 
 const uncertain = 'Overall termination uncertain. Preserve the claim, changes and private evidence. Check native children and test processes with the operator; do not retry or clear the claim.';
 const unknown = `Project claimed; cannot correlate this task. ${uncertain}`;
@@ -76,18 +75,20 @@ function lastClosure(cwd,record) {
   const id = record.children.at(-1);
   if (!id) return false;
   try {
-    const root = join(realpathSync.native(tmpdir()),`pi-subagents-uid-${process.getuid()}`,'async-subagent-runs');
+    const root = nativeRunsRoot();
     const stamps = new Map();
     const read = (run,file) => {
       if (!isRunId(run)) throw new Error('Invalid native run');
-      const dir = join(root,run), path = join(dir,file);
+      const dir = join(root,run), path = join(workflowArtifactDirectory(dir,run),file);
       stamps.set(path,workflowEvidenceStamp(path));
       return readWorkflowArtifact(dir,run,file);
     };
     const child = read(id,'status.json');
     const evidence = {child,childProof:read(id,'process-terminal.json'),status:read(child.parentWorkflowRunId,'status.json'),
       receipt:read(child.parentWorkflowRunId,'workflow-receipt.json')};
-    return recordedTermination(cwd,root,record,evidence) &&
+    const physical = nativeRunsRoot(requireStableTemp().physical);
+    return (recordedTermination(cwd,root,record,evidence) ||
+      physical!==root && recordedTermination(cwd,physical,record,evidence)) &&
       [...stamps].every(([path,stamp])=>stamp && workflowEvidenceStamp(path)===stamp);
   } catch { return false; }
 }

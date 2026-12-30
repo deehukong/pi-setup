@@ -29,7 +29,7 @@ function fixture(t) {
   const install = (name,body) => writeFileSync(join(bin,name),`#!${process.execPath}\n${body}`,{mode:0o700});
   const isolatedCheckout = (parent = home) => {
     const repo = join(parent,'isolated checkout');
-    for (const file of ['bin','lib','templates']) cpSync(join(checkout,file),join(repo,file),{recursive:true});
+    for (const file of ['bin','lib','templates','config/paths.mjs']) cpSync(join(checkout,file),join(repo,file),{recursive:true});
     cli = join(repo,'bin/pi-setup.mjs');
     return repo;
   };
@@ -237,7 +237,8 @@ test('init-project blocks special locations, directory aliases and ambiguous tra
   for (const dir of folders) assert.deepEqual(readdirSync(dir),[]);
   assert.deepEqual(readdirSync(agent),['nested']);
   assert.deepEqual(readdirSync(repoParent),[basename(repo)]);
-  assert.deepEqual(readdirSync(repo).sort(),['bin','lib','templates']);
+  assert.deepEqual(readdirSync(repo).sort(),['bin','config','lib','templates']);
+  assert.deepEqual(readdirSync(join(repo,'config')),['paths.mjs']);
 });
 
 for (const kind of ['default symlink','tilde override','file URL override','raw override']) {

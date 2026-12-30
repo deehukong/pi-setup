@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {existsSync, readdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
+import {checkout} from './config/paths.mjs';
 import {reconcile} from './lib/ownership.mjs';
 import {usesCheckout} from './lib/packages.mjs';
 import {parseObject} from './lib/json.mjs';
@@ -131,8 +132,8 @@ export function syncTiers({dir, tiers, catalog, apply=false, adopt=false, dryRun
   if (roles.has('planner')) {
     const file = 'agents/planner.md';
     const local = load(file);
-    const template = readUtf8(join(import.meta.dirname,file));
-    const packaged = (dryRun && packagePlanned) || usesCheckout(current['settings.json'].packages,dir,import.meta.dirname);
+    const template = readUtf8(join(checkout,file));
+    const packaged = (dryRun && packagePlanned) || usesCheckout(current['settings.json'].packages,dir,checkout);
     if (packaged && local !== undefined) notices.push('User Planner shadows package Planner; preserved for explicit migration');
     if (local === undefined && !packaged) {
       requireValid(!plannerSeeded, 'Conflict: previously seeded planner is missing');

@@ -171,7 +171,12 @@ export class ChildNotDispatchedError extends Error {
 }
 
 export class UncertainChildEvidenceError extends Error {
-  constructor() { super('Child evidence uncertain. Preserve the claim and private records. Check native settlement with the operator; do not retry.'); }
+  constructor(category) {
+    const location = category==='artifact_location';
+    super('Child evidence uncertain. '+(location ? 'Check the native evidence path and temporary directory. ' : '')+
+      'Preserve the claim and private records. Check native settlement with the operator; do not retry.');
+    if (location) this.category = category;
+  }
 }
 
 export async function dispatchImplementationChild(launch,spec,children,{strictData=false}={}) {
@@ -179,7 +184,8 @@ export async function dispatchImplementationChild(launch,spec,children,{strictDa
   try { result = await launch(spec); }
   catch (error) {
     if (error instanceof ChildNotDispatchedError) throw error;
-    throw new UncertainChildEvidenceError();
+    // Preserve only a fixed adapter category, never an upstream error message.
+    throw new UncertainChildEvidenceError(error instanceof UncertainChildEvidenceError ? error.category : undefined);
   }
   try { return output(spec,result,children,strictData); }
   catch { throw new UncertainChildEvidenceError(); }

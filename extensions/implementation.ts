@@ -1,12 +1,13 @@
-// Opt in with pi -e /absolute/path/to/extensions/implementation.ts.
+// Opt in explicitly with the managedExtension path from config/paths.mjs.
 import {randomUUID} from 'node:crypto';
 import {readFileSync, realpathSync} from 'node:fs';
 import {createRequire} from 'node:module';
-import {join, sep} from 'node:path';
+import {dirname, join, sep} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 import {isDeepStrictEqual as equal} from 'node:util';
 import {CONFIG_DIR_NAME, VERSION, getAgentDir, type ExtensionAPI, type ExtensionContext} from '@earendil-works/pi-coding-agent';
 import {isKeyRepeat, truncateToWidth, visibleWidth} from '@earendil-works/pi-tui';
+import {checkout,dependenciesFile} from '../config/paths.mjs';
 import {usesCheckout} from '../lib/packages.mjs';
 import {readLocal, targetDirectory} from '../lib/transactions.mjs';
 import {audit, auditSpec, revise} from '../workflows/audit.mjs';
@@ -16,7 +17,7 @@ import {editSpec,GoalError,goalPlanSpec,auditSpec as goalAuditSpec} from '../wor
 import {formatGoal,goalControl,inspectGoal,parseGoal} from '../workflows/goal-state.mjs';
 import {AuditError} from '../workflows/audit-workspace.mjs';
 import {selectChecks} from '../workflows/check-contract.mjs';
-import {ChildNotDispatchedError, childSpec, implement} from '../workflows/implementation.mjs';
+import {ChildNotDispatchedError, UncertainChildEvidenceError, childSpec, implement} from '../workflows/implementation.mjs';
 import {continuousMilestone, milestone, resumeMilestone} from '../workflows/milestone.mjs';
 import {milestoneId} from '../workflows/milestone-plan.mjs';
 import {maxCorrections} from '../workflows/milestone-state.mjs';
@@ -27,7 +28,7 @@ import {inspectClaim} from './claim-inspection.mjs';
 import {verify, review} from '../workflows/standalone.mjs';
 import {implementationRecovery, workflowStatus} from '../workflows/status.mjs';
 import {parallelDispatchGuard, parallelMilestoneArgs, requireNativeParallelLayout, verifiedParallelChildren, verifiedParallelReviewer} from './parallel-evidence.mjs';
-import {correlateWorkflow, isRunId, readWorkflowArtifact, requireEvidence, verifiedChild, workflowRpc} from './workflow-rpc.mjs';
+import {correlateWorkflow, isRunId, readWorkflowArtifact, requireEvidence, requireStableTemp, verifiedChild, WorkflowLocationError, workflowRpc} from './workflow-rpc.mjs';
 
 function configJson(read:() => string, label:string) {
   try { return JSON.parse(read()); }
@@ -38,7 +39,7 @@ function diagnostic(error:unknown, fallback:string) {
   return error instanceof Error && !(error instanceof SyntaxError) ? error.message : fallback;
 }
 
-const pins = configJson(() => readFileSync(new URL('../config/dependencies.json', import.meta.url), 'utf8'), 'dependency pins');
+const pins = configJson(() => readFileSync(dependenciesFile, 'utf8'), 'dependency pins');
 const dispatchEntry = 'pi-setup.implementation-dispatch';
 const stageMs = 15 * 60 * 1000;
 const dialogMs = 120000;
@@ -161,8 +162,7 @@ function requireLocalRole(apis: APIs, pi: ExtensionAPI, ctx: ExtensionContext, r
     }
   }
   if (role === 'planner') {
-    const checkout = realpathSync.native(new URL('..', import.meta.url));
-    requireEvidence(usesCheckout(settingsFiles[0]?.packages, apis.agentDir, checkout),
+    requireEvidence(realpathSync.native(checkout) === checkout && usesCheckout(settingsFiles[0]?.packages, apis.agentDir, checkout),
       'Register this Pi Setup checkout as a user package to use its managed Planner');
     return join(checkout, 'agents', 'planner.md');
   }
@@ -278,6 +278,7 @@ async function launchStage({apis, pi, ctx, specs, approved, signal, completionEv
       mission:false, options:{timeoutMs:stageMs, artifactDir:'temp'}},
     {signal, requestId, beforeEmit:() => {
       assertSession?.();
+      requireStableTemp();
       if (parallel) requireNativeParallelLayout(cwd, apis.agentDir);
       verifyDispatch?.();
       trackDispatch(requestId);
@@ -326,7 +327,8 @@ async function launchStage({apis, pi, ctx, specs, approved, signal, completionEv
         verifiedParallelReviewer(evidence, parallelPair, spec);
     } else {
       const {value} = status.workflow;
-      const child = readWorkflowArtifact(value?.asyncDir, value?.runId, 'status.json');
+      if (!isRunId(value?.runId) || value.asyncDir !== join(dirname(asyncDir),value.runId)) throw new WorkflowLocationError();
+      const child = readWorkflowArtifact(value.asyncDir, value.runId, 'status.json');
       signal.throwIfAborted();
       const childProof = readWorkflowArtifact(value.asyncDir, value.runId, 'process-terminal.json');
       verified = verifiedChild({status, completion, receipt, proof:targeted.data.details.workflowTerminalProof, child, childProof, spec,
@@ -347,7 +349,7 @@ async function launchStage({apis, pi, ctx, specs, approved, signal, completionEv
         'Not sent. Check the pinned user roles and settings.'), 'error');
     }
     if (!mayHaveSent) throw new ChildNotDispatchedError();
-    throw new Error('Managed child settlement is not established');
+    throw new UncertainChildEvidenceError(error instanceof WorkflowLocationError ? 'artifact_location' : undefined);
   } finally {
     unsubscribe();
     dispose();
@@ -584,6 +586,7 @@ export default function implementationExtension(pi: ExtensionAPI) {
   async function prepareLauncher({ctx, agentDir, signal, specs, assertSession, notifyChildFailure}: {
     ctx:ExtensionContext, agentDir:string, signal:AbortSignal, specs:Spec[], assertSession?:() => void, notifyChildFailure?:boolean
   }) {
+    requireStableTemp();
     const apis = await pinnedApis(pi, agentDir);
     assertSession?.();
     const ping = await workflowRpc(pi, 'ping', {}, {signal});

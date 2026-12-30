@@ -1,6 +1,6 @@
 import { availableModels } from './lib/runtime.mjs';
-import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { agentDirectory, tierFile } from './config/paths.mjs';
+import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { parseObject, syncTiers } from './tiers.mjs';
 import { readUtf8, recoverTiers } from './lib/transactions.mjs';
@@ -18,7 +18,7 @@ Default: catalog check. --dry-run skips Pi entirely. --adopt includes matching u
     return;
   }
   if ([opts.check,opts.apply,opts['dry-run'],opts.recover].filter(Boolean).length > 1) throw new Error('Choose only one mode');
-  const target = opts['agent-dir'] ?? process.env.PI_CODING_AGENT_DIR ?? join(homedir(), '.pi', 'agent');
+  const target = agentDirectory(opts['agent-dir']);
   if (!target.trim() || opts.config?.trim() === '') throw new Error('Directory and configuration paths cannot be empty');
   const dir = resolve(target);
   if (opts.recover) {
@@ -27,7 +27,7 @@ Default: catalog check. --dry-run skips Pi entirely. --adopt includes matching u
     console.log(recoverTiers(dir));
     return;
   }
-  const file = resolve(opts.config || join(import.meta.dirname, 'model-tiers.json'));
+  const file = resolve(opts.config || tierFile);
   const tiers = parseObject(readUtf8(file), file);
   console.log(`Source: ${file}\nTarget: ${dir}`);
   if (opts['dry-run']) console.log('Static plan: model availability unverified; Pi not invoked.');

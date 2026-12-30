@@ -8,7 +8,7 @@ import {syncBuiltinESMExports} from 'node:module';
 import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {ChildNotDispatchedError,implement} from '../workflows/implementation.mjs';
+import {ChildNotDispatchedError,UncertainChildEvidenceError,implement} from '../workflows/implementation.mjs';
 import {CheckInterruptedError,check,digest,maxReviewBytes,revision,testEvidence} from '../workflows/gates.mjs';
 
 const green = `require('node:test')('real check',()=>{});`;
@@ -253,6 +253,21 @@ for (const bad of [{state:'running'},{reused:true},{interrupted:true},{structure
     assert.equal(calls.length,1);
   });
 }
+
+test('native path rejection survives as a redacted terminal diagnostic without releasing the claim',async t=>{
+  const f = fixture(t);
+  const error = new UncertainChildEvidenceError('artifact_location');
+  error.message += ' private-synthetic-path';
+  await assert.rejects(f.run(()=>{throw error;}),failure=>{
+    assert.match(failure.message,/uncertain.*native evidence path.*do not retry/i);
+    assert.doesNotMatch(failure.message,/private-synthetic/);
+    return true;
+  });
+  assert(f.active());
+  assert.equal(f.record().reason,'child_evidence_uncertain');
+  assert.deepEqual(f.record().children,[]);
+  assert.deepEqual(f.calls,['worker-1']);
+});
 
 test('only confirmed pre-dispatch rejection releases the claim; the admitted task ID is still consumed',async t=>{
   const {run,record,calls} = fixture(t);

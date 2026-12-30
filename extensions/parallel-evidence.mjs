@@ -6,7 +6,7 @@ import {parseUniqueJson} from '../lib/json.mjs';
 import {onPath} from '../lib/runtime.mjs';
 import {safeDirectory} from '../lib/transactions.mjs';
 import {milestoneId} from '../workflows/milestone-plan.mjs';
-import {isRunId, readStableWorkflowBytes, readWorkflowArtifact, requireChildClosure, requireEvidence, requireWorkflowClosure} from './workflow-rpc.mjs';
+import {isRunId, readStableWorkflowBytes, readWorkflowArtifact, requireChildClosure, requireEvidence, requireWorkflowClosure, workflowArtifactDirectory} from './workflow-rpc.mjs';
 
 const pairKeys = ['parallel-1', 'parallel-2'];
 const maxHandoff = 256 * 1024;
@@ -146,7 +146,8 @@ function worktreeHandoff({child, childStep, value, cwd, root, approvedHead}) {
   const {branch} = childStep;
   const branchPrefix = 'pi-subagents/';
   const handoffPath = join(asyncDir, 'handoff.json');
-  const patchPath = join(asyncDir, 'worktree-diffs', 'step-0', 'task-0-worker.patch');
+  const patchFile = join('worktree-diffs', 'step-0', 'task-0-worker.patch');
+  const patchPath = join(asyncDir, patchFile);
   const ref = child.parallelHandoff;
   requireEvidence(childStep.worktreePath === worktreePath && realpathSync.native(worktreePath) === worktreePath &&
     lstatSync(worktreePath).isDirectory() && childStep.provider === 'native' && typeof branch === 'string' &&
@@ -156,7 +157,9 @@ function worktreeHandoff({child, childStep, value, cwd, root, approvedHead}) {
   handoffError);
   const naming = {requestedBranch:branch,branchPrefix,label:key,sanitizedPathComponent:branch.slice(branchPrefix.length)};
   requireEvidence(equal(childStep.naming,naming), handoffError);
-  const handoffText = () => new TextDecoder('utf-8', {fatal:true}).decode(readStableWorkflowBytes(handoffPath, maxHandoff));
+  // Keep native paths exact in the receipt; read only via the verified physical run.
+  const read = (name,limit) => readStableWorkflowBytes(join(workflowArtifactDirectory(asyncDir,runId),name),limit);
+  const handoffText = () => new TextDecoder('utf-8', {fatal:true}).decode(read('handoff.json',maxHandoff));
   const text = handoffText();
   let handoff;
   try { handoff = parseUniqueJson(text); }
@@ -181,7 +184,7 @@ function worktreeHandoff({child, childStep, value, cwd, root, approvedHead}) {
     cleanup.path === worktreePath && cleanup.recordedBaseDir === root && cleanup.branch === branch &&
     cleanup.worktreeRemoved === false && cleanup.branchRemoved === false && cleanup.preserved === true &&
     cleanup.reason === retainedReason && cleanup.keptBranchTip === undefined && empty(cleanup.errors), handoffError);
-  const patchBytes = readStableWorkflowBytes(patchPath, maxPatch);
+  const patchBytes = read(patchFile,maxPatch);
   requireEvidence(patch.changed === (patchBytes.length > 0) && handoffText() === text, handoffError);
   return {worktreePath, branch, baseCommit:group.baseCommit, patchDigest:createHash('sha256').update(patchBytes).digest('hex')};
 }

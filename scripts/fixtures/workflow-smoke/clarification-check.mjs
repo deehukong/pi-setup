@@ -3,9 +3,10 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {chmodSync, copyFileSync, existsSync, readFileSync, writeFileSync} from 'node:fs';
+import {chmodSync, copyFileSync, existsSync, readFileSync, realpathSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {createInterface} from 'node:readline';
+import {nativeRunsRoot} from '../../../config/paths.mjs';
 import {digest} from '../../../workflows/gates.mjs';
 import {inspect} from './status-check.mjs';
 
@@ -86,7 +87,7 @@ export function clarificationChecks({pi,extension,env,project,agent,fingerprint}
       await inspect(local,claim,/claimed.*Interrupted.*runner termination verified.*Overall termination uncertain.*do not retry/i);
       // A missing or contradictory proof cannot establish even historical closure.
       const original = journal(), record = JSON.parse(original), childId = record.children.at(-1);
-      const runs = join(env.TMPDIR,`pi-subagents-uid-${process.getuid()}`,'async-subagent-runs');
+      const runs = nativeRunsRoot(env.TMPDIR);
       const childFile = join(runs,childId,'status.json');
       const childRaw = readFileSync(childFile), childStatus = JSON.parse(childRaw);
       assert.equal(childStatus.processTerminal.state,'observed');
@@ -96,6 +97,15 @@ export function clarificationChecks({pi,extension,env,project,agent,fingerprint}
       writeFileSync(childFile,childRaw);
       const parentFile = join(runs,childStatus.parentWorkflowRunId,'status.json');
       const raw = readFileSync(parentFile), parent = JSON.parse(raw);
+      // Physical historical records still qualify through a temp alias, never a mixture.
+      const historical = structuredClone(parent);
+      historical.workflowReceiptPath = realpathSync.native(parent.workflowReceiptPath);
+      assert.notEqual(historical.workflowReceiptPath,parent.workflowReceiptPath);
+      writeFileSync(parentFile,JSON.stringify(historical));
+      await inspect(local,claim,/No verified runner termination/);
+      historical.workflow.value.asyncDir = realpathSync.native(parent.workflow.value.asyncDir);
+      writeFileSync(parentFile,JSON.stringify(historical));
+      await inspect(local,claim,/runner termination verified.*Overall termination uncertain/);
       const row = parent.workflowChildren.children[0];
       assert.equal(row.runId,childId);
       assert.equal(row.sessionFile,childStatus.sessionFile);

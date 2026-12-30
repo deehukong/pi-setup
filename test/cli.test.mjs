@@ -68,7 +68,8 @@ test('receipt identities survive moving the checkout and its CLI', t => {
   const old = join(root,'pi-setup');
   const moved = join(root,'new checkout');
   mkdirSync(join(old,'lib'), {recursive:true});
-  for (const file of ['apply-tiers.mjs','tiers.mjs','lib/ownership.mjs','lib/transactions.mjs','lib/packages.mjs','lib/json.mjs','lib/runtime.mjs']) {
+  mkdirSync(join(old,'config'));
+  for (const file of ['apply-tiers.mjs','tiers.mjs','config/paths.mjs','lib/ownership.mjs','lib/transactions.mjs','lib/packages.mjs','lib/json.mjs','lib/runtime.mjs']) {
     copyFileSync(new URL('../'+file,import.meta.url),join(old,file));
   }
   renameSync(old,moved);

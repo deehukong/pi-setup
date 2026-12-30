@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import {chmodSync,existsSync,mkdirSync,readFileSync,readdirSync,writeFileSync} from 'node:fs';
 import {basename,dirname,join} from 'node:path';
+import {nativeRunsRoot} from '../../../config/paths.mjs';
 import {setTimeout as wait} from 'node:timers/promises';
 import {digest} from '../../../workflows/gates.mjs';
 import {runManagedRpc} from './managed-rpc.mjs';
@@ -36,7 +37,7 @@ test('requires both lanes',()=>{
   const results = ()=>existsSync(env.WORKFLOW_SMOKE_TEST_LOG) ? read(env.WORKFLOW_SMOKE_TEST_LOG) : '';
   const active = cwd=>join(agent,'pi-setup','implementation',digest(cwd),'active');
   const trees = cwd=>join(dirname(cwd),'worktrees',basename(cwd));
-  const artifacts = join(env.TMPDIR,`pi-subagents-uid-${process.getuid()}`,'async-subagent-runs');
+  const artifacts = nativeRunsRoot(env.TMPDIR);
   let attempt;
   async function reply({task,revision,inventory,turn,toolResults,call}) {
     const {cwd,start,arrived,both,kind} = attempt;

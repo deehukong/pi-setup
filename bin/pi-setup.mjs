@@ -1,5 +1,5 @@
-import {homedir} from 'node:os';
-import {join, resolve} from 'node:path';
+import {agentDirectory,tierFile} from '../config/paths.mjs';
+import {resolve} from 'node:path';
 import {createInterface} from 'node:readline/promises';
 import {parseArgs} from 'node:util';
 import {parseObject} from '../lib/json.mjs';
@@ -112,12 +112,12 @@ upgrade previews by default; its --apply only stages a private Pi runtime, never
   const doctor = command === 'doctor';
   if ((doctor && (values.apply || values.adopt || values['dry-run'])) || (!doctor && values.runtime) ||
       (values.apply && values['dry-run'])) throw new Error('Incompatible options; see --help');
-  const target = values['agent-dir'] ?? process.env.PI_CODING_AGENT_DIR ?? join(homedir(),'.pi','agent');
+  const target = agentDirectory(values['agent-dir']);
   if (!target.trim() || values.config?.trim() === '') throw new Error('Directory and configuration paths cannot be empty');
   const {checkout,pins,plan,prepare,verify} = await import('../lib/bootstrap.mjs');
   const {portableCommands} = await import('../lib/resources.mjs');
   const dir = targetDirectory(target);
-  const file = resolve(values.config ?? join(checkout,'model-tiers.json'));
+  const file = resolve(values.config ?? tierFile);
   const params = {dir,tiers:parseObject(readUtf8(file),file),adopt:values.adopt};
   const initial = plan(params);
   report(params,initial,{checkout,pins,portableCommands});

@@ -108,6 +108,29 @@ node bin/pi-setup.mjs doctor --runtime --agent-dir "$profile" &&
 
 Use distinct, non-overlapping project, agent and Pi Setup directories, an ordinary `.git` directory and trusted absolute `PATH` entries outside the project. Wrappers, linked source worktrees and nonstandard installations can be unsupported. The existing [manual launch](#managed-implementation-m4) remains available for independently verified setups. See [scope, failure handling and verification](docs/m16-verification.md).
 
+### Portable paths and `pim`
+
+[config/paths.mjs](config/paths.mjs) derives setup files from this checkout, the default profile from home, and native run paths from OS temp and user ID. CLI and environment overrides retain their precedence. Keep machine paths and secrets out of Git.
+
+With a verified `pi` on trusted `PATH`, print the extension path from the reviewed checkout:
+
+```sh
+node --input-type=module -e 'import {managedExtension} from "./config/paths.mjs"; console.log(managedExtension)'
+```
+
+Optionally store that one reviewed, newline-terminated path in a private `~/.config/pi-setup/managed-extension` outside projects. In zsh or bash, replace any `pim` alias with:
+
+```sh
+pim() {
+  local extension
+  IFS= read -r extension < "$HOME/.config/pi-setup/managed-extension" || return 1
+  case "$extension" in /*/extensions/implementation.ts) ;; *) return 1 ;; esac
+  [ -f "$extension" ] && command pi -e "$extension" "$@"
+}
+```
+
+This selects executable code. Trust the file, parents and checkout; recheck after moves. No automatic shell edits or changes to normal `pi`.
+
 ## Choosing a development workflow
 
 | Need | Use today |
@@ -342,6 +365,8 @@ If work stops unexpectedly, use a **separate idle, trusted session** with the sa
 - The first command checks for a project claim. The second matches an **implementation or selected revision task ID** to that claim without listing private records. No task ID is needed for a general check. Do not use a milestone ID in its place.
 - **Runner termination verified** applies only to the last recorded child of the matching attempt. A later dispatch or a test may still be outstanding. Missing, pending or conflicting proof is inconclusive. A claim always means stop; no result authorizes cleanup, a retry or a new writer.
 - Preserve changes, worktrees and private records. Reconcile native workflow receipts, test processes and the workspace with the operator. Never clear `active` or change IDs to get unstuck. When no claim is present, use the ordinary task or milestone status for recorded gate failures. Only a verified serial pause can be resumed, with fresh consent.
+
+For **native evidence path** errors or an unrecorded Worker, follow the [temporary paths and recovery procedure](docs/native-paths.md). A stable OS temporary-directory alias (including macOS `/var` → `/private/var`) is supported for the default native layout. A link inside the evidence tree is not. The fix does not settle an older claim.
 
 See [M18 evidence, limits and recovery](docs/m18-verification.md). No new settings, background service or recovery journal is needed.
 
